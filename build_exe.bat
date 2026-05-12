@@ -1,0 +1,59 @@
+@echo off
+setlocal enabledelayedexpansion
+
+echo ==========================================
+echo   Building Modern App Executable
+echo ==========================================
+
+:: --- [Name Discovery Logic] ---
+:: 1. Default to folder name
+for %%I in (.) do set "DETECTED_NAME=%%~nxI"
+set "APP_NAME=%DETECTED_NAME%"
+
+:: 2. Override if argument provided: build_exe.bat MyCustomName
+if not "%~1"=="" (
+    set "APP_NAME=%~1"
+) else (
+    :: 3. Override if app_name.txt exists
+    if exist app_name.txt (
+        set /p APP_NAME=<app_name.txt
+    )
+)
+
+echo Target App Name: !APP_NAME!
+echo.
+
+echo [1/4] Installing dependencies...
+pip install -r requirements.txt
+
+echo [2/4] Cleaning old build files...
+if exist build rd /s /q build
+if exist dist rd /s /q dist
+
+echo [3/4] Running PyInstaller...
+:: Optimization: Excluding modules we definitely don't use to save space.
+:: Note: WebEngine is kept as it's required for README rendering.
+pyinstaller --noconsole ^
+    --add-data "assets;assets" ^
+    --name "!APP_NAME!" ^
+    --clean ^
+    --exclude-module "PySide6.QtBluetooth" ^
+    --exclude-module "PySide6.QtMultimedia" ^
+    --exclude-module "PySide6.QtNfc" ^
+    --exclude-module "PySide6.QtSensors" ^
+    --exclude-module "PySide6.QtPdf" ^
+    --exclude-module "PySide6.QtPdfWidgets" ^
+    --exclude-module "PySide6.QtQuick" ^
+    --exclude-module "PySide6.QtQml" ^
+    --exclude-module "PySide6.QtRemoteObjects" ^
+    --exclude-module "PySide6.QtSpatialAudio" ^
+    --exclude-module "PySide6.QtSql" ^
+    --exclude-module "PySide6.QtTest" ^
+    --exclude-module "PySide6.QtXml" ^
+    main.py
+
+echo.
+echo [4/4] Build complete! 
+echo Check the 'dist/!APP_NAME!' folder.
+echo ==========================================
+pause
