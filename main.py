@@ -295,7 +295,20 @@ class APIDocGeneratorWindow(NativeWindowMixin, QMainWindow):
                             if capturing: break
                             if header_kw.upper() in h_part: capturing = True; continue
                     if capturing: block_lines.append(line)
-                return '\n'.join(block_lines).strip()
+                
+                # Dedent: remove common leading whitespace
+                raw_text = '\n'.join(block_lines).strip('\n')
+                if not raw_text: return ""
+                content_lines = raw_text.split('\n')
+                # Find minimum indentation among non-empty lines
+                min_indent = 999
+                for l in content_lines:
+                    if l.strip():
+                        indent = len(l) - len(l.lstrip())
+                        if indent < min_indent: min_indent = indent
+                if min_indent == 999: min_indent = 0
+                return '\n'.join(l[min_indent:] if len(l) >= min_indent else l.lstrip() for l in content_lines).strip()
+
             editor.proto_edit.setPlainText(re.sub(r'^```c\s*\n|```\s*$', '', extract_block("Prototype"), flags=re.MULTILINE).strip())
             desc_text = extract_block("Desc"); bullets = re.findall(r'^\s*\*\s+(.+)', desc_text, re.MULTILINE)
             editor.desc_edit.setText("; ".join([b.strip() for b in bullets]) if bullets else desc_text.strip())
@@ -369,31 +382,63 @@ class APIDocGeneratorWindow(NativeWindowMixin, QMainWindow):
         return res
 
     def update_preview(self):
+        def indent_block(text, spaces=4):
+            if not text: return ""
+            return "\n".join(" " * spaces + line for line in text.split("\n"))
+
+        def align_table(headers, rows, indent=4):
+            if not rows: return ""
+            widths = [len(h) for h in headers]
+            for r in rows:
+                for i, v in enumerate(r): widths[i] = max(widths[i], len(str(v)))
+            sp = " " * indent
+            res = f"{sp}| " + " | ".join(h.ljust(widths[i]) for i, h in enumerate(headers)) + " |\n"
+            res += f"{sp}| " + " | ".join("-" * widths[i] for i in range(len(headers))) + " |\n"
+            for r in rows:
+                res += f"{sp}| " + " | ".join(str(v).ljust(widths[i]) for i, v in enumerate(r)) + " |\n"
+            return res
+
         md = "# New Channel Switch API Definition\n\n## API List\n"; grouped = {}
         for i, ed in enumerate(self.api_editors):
             n = ed.name_edit.text() or f"API_{i+1}"; c = ed.cat_combo.currentText(); self.api_tabs.setTabText(i, n[:15] + "..." if len(n)>15 else n)
             if c not in grouped: grouped[c] = []
             grouped[c].append((i+1, n))
+        
         for c, apis in grouped.items():
             md += f"* {c}\n"
-            for idx, n in apis: md += f"[{n}](#{idx}-{n.lower().replace('_', '-')})\n"
+            for idx, n in apis: md += f"[{n}](#{idx}-{n.replace(' ', '-')})\n"
+        
         for c, apis in grouped.items():
             md += f"\n## {cat if (cat := c) else 'General'}\n"
             for idx, n in apis:
-                ed = self.api_editors[idx-1]; pr = ed.proto_edit.toPlainText() or "// proto"; ds = ed.desc_edit.text() or "(No description)"; sc = ed.source_edit.text(); ps = self._get_table_data(ed.param_table)
-                md += f"### {idx}. {n}\n\n* Prototype\n    ```c\n    {pr}\n    ```\n* Desciption\n"
+                ed = self.api_editors[idx-1]
+                pr = ed.proto_edit.toPlainText() or "// proto"
+                ds = ed.desc_edit.text() or "(No description)"
+                sc = ed.source_edit.text()
+                ps = self._get_table_data(ed.param_table)
+                
+                md += f"### {idx}. {n}\n\n* Prototype\n    ```c\n{indent_block(pr)}\n    ```\n* Description\n"
                 for bul in ds.split("; "): md += f"    * {bul.strip()}\n"
+                
                 md += "* Parameters\n"
                 for p in ps: md += f"    * `{p['name']}` - {p['desc']}\n"
+                
                 md += "* Structures and Enums\n"
                 for b in ed.struct_blocks:
-                    bn = b["name_edit"].text() or "Struct"; md += f"    * {bn}\n\n    | Member | Type | Desc. |\n    | ---- | ---- | ---- |\n"
-                    for r in self._get_table_data(b["table"]): md += f"    |`{r['name']}`|`{r['type']}`|{r['desc']}|\n"
-                    md += "\n"
+                    bn = b["name_edit"].text() or "Struct"
+                    md += f"    * {bn}\n\n"
+                    rows = [[f"`{r['name']}`", f"`{r['type']}`", r['desc']] for r in self._get_table_data(b["table"])]
+                    md += align_table(["Member", "Type", "Desc."], rows) + "\n"
+                
                 for b in ed.enum_blocks:
-                    bn = b["name_edit"].text() or "Enum"; md += f"    * {bn}\n    ```c\n    {bn} {{\n"
-                    for r in self._get_table_data(b["table"], True): md += f"        {r['name']}{' = '+v if (v:=r.get('value')) else ''},\n"
-                    md += "    };\n    ```\n\n"
+                    bn = b["name_edit"].text() or "Enum"
+                    enum_data = self._get_table_data(b["table"], True)
+                    enum_body = f"{bn} {{\n"
+                    for r in enum_data:
+                        enum_body += f"    {r['name']}{' = '+v if (v:=r.get('value')) else ''},\n"
+                    enum_body += "};"
+                    md += f"    * {bn}\n    ```c\n{indent_block(enum_body)}\n    ```\n\n"
+                
                 if sc: md += f"* Source\n    * {sc}\n\n"
         self.preview_text.setPlainText(md)
 
@@ -424,24 +469,45 @@ class APIDocGeneratorWindow(NativeWindowMixin, QMainWindow):
     def apply_styles(self):
         bg, fg, acc, br, sc = [theme_manager.get_color(k) for k in ["bg_primary", "fg_primary", "accent", "border", "bg_secondary"]]
         self.apply_mica(dark_mode=theme_manager.current_theme_name != "ocean")
-        self.setStyleSheet(f"background-color: {bg}; color: {fg}; font-family: 'Segoe UI';")
-        self.title_label.setStyleSheet(f"color: {fg};")
+        
+        ui_font = theme_manager.get_ui_font_base().family()
+        mono_font = theme_manager.get_mono_font().family()
+        
+        self.setStyleSheet(f"background-color: {bg}; color: {fg}; font-family: '{ui_font}';")
+        self.title_label.setStyleSheet(f"color: {fg}; font-family: '{ui_font}'; font-weight: bold;")
+        
         scroll_qss = f"QScrollBar:vertical{{border:none;background:transparent;width:10px;margin:0px;}}QScrollBar::handle:vertical{{background:{br};min-height:20px;border-radius:5px;}}QScrollBar::handle:vertical:hover{{background:{acc};}}QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{{height:0px;}}QScrollBar:horizontal{{border:none;background:transparent;height:10px;margin:0px;}}QScrollBar::handle:horizontal{{background:{br};min-width:20px;border-radius:5px;}}QScrollBar::handle:horizontal:hover{{background:{acc};}}QScrollBar::add-line:horizontal,QScrollBar::sub-line:horizontal{{width:0px;}}"
+        
         for b, n in [(self.btn_min, "min"), (self.btn_max, "max" if not self.isMaximized() else "restore"), (self.btn_close, "close")]:
             b.setIcon(icon_manager.load_icon(n, fg, 16)); b.setStyleSheet(f"QPushButton{{border:none;background:transparent;}}QPushButton:hover{{background:{'#e81123' if n=='close' else 'rgba(128,128,128,0.2)'};}}")
-        iq = f"QLineEdit, QTextEdit, QTableWidget {{ background: {sc}; color: {fg}; border: 1px solid {br}; border-radius: 4px; padding: 5px; }}"
+        
+        iq = f"QLineEdit, QTextEdit, QTableWidget {{ background: {sc}; color: {fg}; border: 1px solid {br}; border-radius: 4px; padding: 5px; font-family: '{ui_font}'; }}"
+        iq_mono = iq.replace(f"font-family: '{ui_font}'", f"font-family: '{mono_font}'")
+        
         iq += f"QHeaderView::section {{ background: {sc}; color: {fg}; border: 1px solid {br}; padding: 4px; }}"
         iq += f"QTabWidget::pane {{ border: 1px solid {br}; }} QTabBar::tab {{ background: {bg}; color: {fg}; padding: 8px 15px; border: 1px solid {br}; }} QTabBar::tab:selected {{ background: {sc}; border-bottom: 2px solid {acc}; }}"
         iq += scroll_qss
-        for w in [self.preview_text, self.api_tabs]: w.setStyleSheet(iq)
-        bq = f"QPushButton {{ background: {acc}; color: {theme_manager.get_color('fg_on_accent')}; border-radius: 6px; font-weight: bold; border: none; padding: 5px 15px; }} QPushButton:hover {{ background: {fg}; color: {bg}; }}"
+        
+        self.preview_text.setStyleSheet(iq_mono + scroll_qss)
+        self.api_tabs.setStyleSheet(iq)
+        
+        bq = f"QPushButton {{ background: {acc}; color: {theme_manager.get_color('fg_on_accent')}; border-radius: 6px; font-weight: bold; border: none; padding: 5px 15px; font-family: '{ui_font}'; }} QPushButton:hover {{ background: {fg}; color: {bg}; }}"
         for b in [self.btn_add_api, self.btn_rem_api, self.btn_import, self.btn_export, self.btn_theme, self.btn_copy]: b.setStyleSheet(bq)
+        
         self.splitter.setStyleSheet(f"QSplitter::handle {{ background: {br}; }}")
         for ed in self.api_editors:
-            for w in [ed.name_edit, ed.proto_edit, ed.desc_edit, ed.source_edit, ed.sub_tabs, ed.param_table, ed.s_scroll, ed.e_scroll]: w.setStyleSheet(iq)
+            # General UI fields
+            for w in [ed.name_edit, ed.desc_edit, ed.source_edit, ed.sub_tabs, ed.param_table, ed.s_scroll, ed.e_scroll]: 
+                w.setStyleSheet(iq)
+            
+            # Code/Alignment critical fields
+            ed.proto_edit.setStyleSheet(iq_mono)
+            
             for b in [ed.btn_add_p, ed.btn_rem_p, ed.btn_new_s, ed.btn_new_e]: b.setStyleSheet(bq)
+            
             for blk in ed.struct_blocks + ed.enum_blocks:
-                blk["name_edit"].setStyleSheet(iq); blk["table"].setStyleSheet(iq)
+                blk["name_edit"].setStyleSheet(iq)
+                blk["table"].setStyleSheet(iq_mono) # Tables for members/types/values use mono
                 for b in blk["btns"]: b.setStyleSheet(bq)
 
 if __name__ == "__main__":

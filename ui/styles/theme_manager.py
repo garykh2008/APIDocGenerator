@@ -34,20 +34,21 @@ class ThemeManager(QObject):
     def get_color(self, key): return self.palette.get(key, "#FF00FF")
 
     def get_font(self, size_pt=10.5, weight=QFont.Normal, italic=False):
-        """
-        Returns a High-DPI optimized font.
-        """
+        """Returns a High-DPI optimized font."""
         font = QFont()
-        # Fallback order: Segoe UI (Win10+), Microsoft JhengHei UI (TW), Sans-Serif
         font.setFamilies(["Segoe UI", "Microsoft JhengHei UI", "sans-serif"])
-        font.setPointSizeF(size_pt) # Use PointSize for proper DPI scaling
+        font.setPointSizeF(size_pt)
         font.setWeight(weight)
         font.setItalic(italic)
-        
-        # High DPI & Quality Rendering settings
         font.setStyleStrategy(QFont.PreferAntialias | QFont.PreferQuality)
-        font.setHintingPreference(QFont.PreferFullHinting)
-        
+        return font
+
+    def get_mono_font(self, size_pt=10):
+        """Returns a monospaced font for code areas."""
+        font = QFont()
+        font.setFamilies(["Consolas", "Cascadia Code", "Courier New", "monospace"])
+        font.setPointSizeF(size_pt)
+        font.setStyleStrategy(QFont.PreferAntialias | QFont.PreferQuality)
         return font
 
     def get_ui_font_base(self): return self.get_font(10.5, QFont.Normal)
