@@ -2,6 +2,7 @@ import sys
 import signal
 import json
 import re
+import html
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, 
     QLabel, QPushButton, QLineEdit, QComboBox, QTableWidget, 
@@ -17,23 +18,36 @@ from core.config_manager import config_manager
 
 # --- Constants & Templates ---
 
+# Reliable CDN-based strategy with simple local overrides
 HTML_TEMPLATE = """<!DOCTYPE html>
 <html lang='en'>
 <head>
     <meta charset='UTF-8'>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <!-- Use standard CDN for reliability, works online. For offline, we use direct CSS -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css">
     <style>
-        body {{ font-family: 'Segoe UI', system-ui, sans-serif; margin: 0; display: flex; background: #f8fafc; color: #334155; line-height: 1.6; }}
-        #sidebar {{ width: 280px; background: #1e293b; color: white; height: 100vh; position: fixed; padding: 30px 20px; box-sizing: border-box; overflow-y: auto; }}
-        #sidebar h3 {{ font-size: 1.2rem; margin-bottom: 20px; border-bottom: 1px solid #334155; padding-bottom: 10px; color: #f1f5f9; }}
-        #sidebar a {{ display: block; color: #94a3b8; text-decoration: none; padding: 8px 12px; border-radius: 6px; margin-bottom: 5px; transition: 0.2s; }}
+        /* Fallback / Local CSS for github-dark theme to ensure offline works */
+        pre code.hljs{{display:block;overflow-x:auto;padding:1em}}code.hljs{{padding:3px 5px}}.hljs{{color:#c9d1d9;background:#0d1117}}.hljs-doctag,.hljs-keyword,.hljs-meta .hljs-keyword,.hljs-template-tag,.hljs-template-variable,.hljs-type,.hljs-variable.language_{{color:#ff7b72}}.hljs-title,.hljs-title.class_,.hljs-title.class_.inherited__,.hljs-title.function_{{color:#d2a8ff}}.hljs-attr,.hljs-attribute,.hljs-literal,.hljs-meta,.hljs-number,.hljs-operator,.hljs-selector-attr,.hljs-selector-class,.hljs-selector-id,.hljs-variable{{color:#79c0ff}}.hljs-meta .hljs-string,.hljs-regexp,.hljs-string{{color:#a5d6ff}}.hljs-built_in,.hljs-symbol{{color:#ffa657}}.hljs-code,.hljs-comment,.hljs-formula{{color:#8b949e}}.hljs-name,.hljs-quote,.hljs-selector-pseudo,.hljs-selector-tag{{color:#7ee787}}.hljs-subst{{color:#c9d1d9}}.hljs-section{{color:#1f6feb;font-weight:700}}.hljs-bullet{{color:#f2cc60}}.hljs-emphasis{{color:#c9d1d9;font-style:italic}}.hljs-strong{{color:#c9d1d9;font-weight:700}}.hljs-addition{{color:#aff5b4;background-color:#033a16}}.hljs-deletion{{color:#ffdcd7;background-color:#67060c}}
+
+        body {{ font-family: 'Segoe UI', system-ui, sans-serif; margin: 0; display: flex; background: #f8fafc; color: #334155; line-height: 1.6; overflow-x: hidden; }}
+        #sidebar {{ width: 280px; min-width: 150px; max-width: 500px; background: #1e293b; color: white; height: 100vh; position: fixed; padding: 30px 15px; box-sizing: border-box; overflow-y: auto; z-index: 10; }}
+        #resizer {{ width: 4px; cursor: col-resize; background: transparent; position: fixed; left: 280px; top: 0; bottom: 0; z-index: 20; transition: 0.2s; }}
+        #resizer:hover, .resizing #resizer {{ background: #3182ce; width: 6px; }}
+        #sidebar h3 {{ font-size: 1.2rem; margin-bottom: 20px; border-bottom: 1px solid #334155; padding-bottom: 10px; color: #f1f5f9; white-space: nowrap; overflow: hidden; }}
+        #sidebar a {{ display: block; color: #94a3b8; text-decoration: none; padding: 8px 12px; border-radius: 6px; margin-bottom: 5px; transition: color 0.2s, background 0.2s; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
         #sidebar a:hover {{ background: rgba(255,255,255,0.1); color: white; }}
-        #content {{ margin-left: 280px; padding: 60px 80px; flex: 1; max-width: 1000px; background: white; min-height: 100vh; }}
+        #content {{ margin-left: 280px; padding: 60px 80px; flex: 1; min-width: 0; background: white; min-height: 100vh; }}
         .api-sec {{ margin-bottom: 80px; border-bottom: 2px solid #f1f5f9; padding-bottom: 40px; }}
         h2 {{ font-size: 2rem; color: #0f172a; border-left: 6px solid #3182ce; padding-left: 20px; margin-bottom: 30px; }}
         h3 {{ font-size: 1.4rem; color: #3182ce; margin-top: 40px; border-bottom: 1px solid #eee; padding-bottom: 5px; }}
         h4 {{ font-size: 1.1rem; color: #2d3748; margin-top: 25px; }}
-        .code-block {{ background: #0f172a; color: #e2e8f0; padding: 20px; border-radius: 8px; font-family: 'Consolas', monospace; white-space: pre; overflow-x: auto; margin: 15px 0; border: 1px solid #1e293b; }}
+        
+        /* Highlighting container */
+        .code-block {{ margin: 15px 0; border-radius: 8px; overflow: hidden; border: 1px solid #1e293b; background: #0d1117; }}
+        .code-block pre {{ margin: 0 !important; padding: 0 !important; }}
+        .code-block code {{ font-family: 'Consolas', monospace !important; font-size: 0.95rem !important; padding: 20px !important; }}
+        
         table {{ border-collapse: collapse; width: 100%; margin: 25px 0; border-radius: 8px; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1); }}
         th, td {{ padding: 14px 18px; text-align: left; border-bottom: 1px solid #e2e8f0; }}
         th {{ background-color: #f8fafc; font-weight: 600; color: #475569; text-transform: uppercase; font-size: 0.85rem; }}
@@ -41,7 +55,16 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         .tag {{ display: inline-block; background: #ebf8ff; color: #2c5282; padding: 4px 10px; border-radius: 5px; font-size: 0.85rem; font-weight: 600; margin-bottom: 15px; }}
         ul {{ padding-left: 25px; }}
         li {{ margin-bottom: 8px; }}
-        code {{ background: #f1f5f9; color: #e53e3e; padding: 2px 5px; border-radius: 4px; font-family: monospace; }}
+        
+        /* Restore inline code style specifically for tables and text */
+        td code, p > code, li > code {{ 
+            background: #f1f5f9; 
+            color: #e53e3e; 
+            padding: 2px 5px; 
+            border-radius: 4px; 
+            font-family: 'Consolas', monospace;
+            font-size: 0.9em;
+        }}
     </style>
 </head>
 <body>
@@ -49,9 +72,47 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         <h3>API List</h3>
         {sidebar_links}
     </div>
+    <div id="resizer"></div>
     <div id='content'>
         {main_content}
     </div>
+    <!-- Highlight.js Loading -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/languages/c.min.js"></script>
+    <script>
+        /* Fallback for offline: if hljs fails to load from CDN, it won't crash the UI scripts */
+        if (typeof hljs !== 'undefined') {{
+            hljs.configure({{ languages: ['c'] }});
+            hljs.highlightAll();
+        }}
+        
+        const sidebar = document.getElementById('sidebar');
+        const resizer = document.getElementById('resizer');
+        const content = document.getElementById('content');
+        let isResizing = false;
+
+        resizer.addEventListener('mousedown', (e) => {{
+            isResizing = true;
+            document.body.classList.add('resizing');
+            document.addEventListener('mousemove', handleMouseMove);
+            document.addEventListener('mouseup', () => {{
+                isResizing = false;
+                document.body.classList.remove('resizing');
+                document.removeEventListener('mousemove', handleMouseMove);
+            }});
+        }});
+
+        function handleMouseMove(e) {{
+            if (!isResizing) return;
+            let newWidth = e.clientX;
+            if (newWidth < 150) newWidth = 150;
+            if (newWidth > 500) newWidth = 500;
+            
+            sidebar.style.width = newWidth + 'px';
+            resizer.style.left = newWidth + 'px';
+            content.style.marginLeft = newWidth + 'px';
+        }}
+    </script>
 </body>
 </html>"""
 
@@ -447,24 +508,31 @@ class APIDocGeneratorWindow(NativeWindowMixin, QMainWindow):
         if not path: return
         mh, sl = "", ""
         for i, ed in enumerate(self.api_editors):
-            n = ed.name_edit.text() or f"API {i+1}"; sl += f"<a href='#api{i}'>{i+1}. {n}</a>"
+            n = ed.name_edit.text() or f"API {i+1}"; sl += f"<a href='#api{i}' title='{n}'>{i+1}. {n}</a>"
             ah = f"<div class='api-sec' id='api{i}'><h2>{i+1}. {n}</h2><span class='tag'>{ed.cat_combo.currentText()}</span>"
-            ah += f"<h3>Prototype</h3><div class='code-block'>{ed.proto_edit.toPlainText()}</div><h3>Description</h3>"
+            proto = html.escape(ed.proto_edit.toPlainText())
+            ah += f"<h3>Prototype</h3><div class='code-block'><pre><code class='language-c'>{proto}</code></pre></div><h3>Description</h3>"
             for bul in ed.desc_edit.text().split("; "): ah += f"<p>• {bul.strip()}</p>"
             ah += "<h3>Parameters</h3><ul>"
             for p in self._get_table_data(ed.param_table): ah += f"<li><code>{p['name']}</code>: {p['desc']}</li>"
-            ah += "</ul><h3>Structures and Enums</h3>"
-            for b in ed.struct_blocks:
-                ah += f"<h4>{b['name_edit'].text()}</h4><table><thead><tr><th>Member</th><th>Type</th><th>Desc.</th></tr></thead><tbody>"
-                for r in self._get_table_data(b["table"]): ah += f"<tr><td><code>{r['name']}</code></td><td><code>{r['type']}</code></td><td>{r['desc']}</td></tr>"
-                ah += "</tbody></table>"
-            for b in ed.enum_blocks:
-                enum_data = self._get_table_data(b['table'], True)
-                enum_code = f"enum {b['name_edit'].text()} {{\n" + "".join([f"    {r['name']}" + (f" = {r['value']}" if r.get('value') else "") + ",\n" for r in enum_data]) + "};"
-                ah += f"<h4>{b['name_edit'].text()}</h4><div class='code-block'>{enum_code}</div>"
+            ah += "</ul>"
+            
+            if ed.struct_blocks or ed.enum_blocks:
+                ah += "<h3>Structures and Enums</h3>"
+                for b in ed.struct_blocks:
+                    ah += f"<h4>{b['name_edit'].text()}</h4><table><thead><tr><th>Member</th><th>Type</th><th>Desc.</th></tr></thead><tbody>"
+                    for r in self._get_table_data(b["table"]): ah += f"<tr><td><code>{r['name']}</code></td><td><code>{r['type']}</code></td><td>{r['desc']}</td></tr>"
+                    ah += "</tbody></table>"
+                for b in ed.enum_blocks:
+                    enum_data = self._get_table_data(b['table'], True)
+                    enum_code = f"enum {b['name_edit'].text()} {{\n" + "".join([f"    {r['name']}" + (f" = {r['value']}" if r.get('value') else "") + ",\n" for r in enum_data]) + "};"
+                    enum_esc = html.escape(enum_code)
+                    ah += f"<h4>{b['name_edit'].text()}</h4><div class='code-block'><pre><code class='language-c'>{enum_esc}</code></pre></div>"
+            
             if ed.source_edit.text(): ah += f"<h3>Source</h3><p>{ed.source_edit.text()}</p>"
             ah += "</div>"; mh += ah
-        with open(path, "w", encoding="utf-8") as f: f.write(HTML_TEMPLATE.format(sidebar_links=sl, main_content=mh))
+        with open(path, "w", encoding="utf-8") as f: 
+            f.write(HTML_TEMPLATE.format(sidebar_links=sl, main_content=mh))
 
     def apply_styles(self):
         bg, fg, acc, br, sc = [theme_manager.get_color(k) for k in ["bg_primary", "fg_primary", "accent", "border", "bg_secondary"]]
