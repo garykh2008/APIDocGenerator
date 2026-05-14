@@ -32,8 +32,7 @@ if exist dist rd /s /q dist
 
 echo [3/4] Running PyInstaller...
 :: Optimization: Excluding modules we definitely don't use to save space.
-:: Note: WebEngine is kept as it's required for README rendering.
-pyinstaller --noconsole ^
+pyinstaller --noconsole --onefile ^
     --add-data "assets;assets" ^
     --name "!APP_NAME!" ^
     --clean ^
@@ -50,10 +49,12 @@ pyinstaller --noconsole ^
     --exclude-module "PySide6.QtSql" ^
     --exclude-module "PySide6.QtTest" ^
     --exclude-module "PySide6.QtXml" ^
+    --exclude-module "PySide6.QtWebEngineCore" ^
+    --exclude-module "PySide6.QtWebEngineWidgets" ^
     main.py
 
 echo.
 echo [4/4] Build complete! 
-echo Check the 'dist/!APP_NAME!' folder.
+echo Check the 'dist/!APP_NAME!.exe' file.
 echo ==========================================
 pause
