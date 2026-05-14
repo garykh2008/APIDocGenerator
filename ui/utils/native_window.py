@@ -109,8 +109,14 @@ class NativeWindowMixin:
             if lx > w - bw: return True, HTRIGHT
             if ly < self._title_bar_height:
                 child = self.childAt(pt)
-                if child and (child.metaObject().className() in ["QPushButton", "QComboBox", "QLineEdit"]):
-                    return False, 0
+                if child:
+                    # Search up the tree for interactive widgets
+                    curr = child
+                    while curr:
+                        cname = curr.metaObject().className()
+                        if cname in ["QPushButton", "QComboBox", "QLineEdit", "QToolButton", "QDockWidget"]:
+                            return False, 0
+                        curr = curr.parentWidget()
                 return True, HTCAPTION
             return True, HTCLIENT
         return super().nativeEvent(eventType, message)

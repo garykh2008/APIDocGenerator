@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (
     QLabel, QPushButton, QLineEdit, QComboBox, QTableWidget, 
     QTableWidgetItem, QTextEdit, QHeaderView, QFileDialog, QCompleter,
     QTabWidget, QScrollArea, QFrame, QTabBar, QSplitter, QMenu, QAbstractItemView,
-    QToolTip
+    QToolTip, QDockWidget
 )
 from PySide6.QtCore import Qt, QSize, QTimer, QStringListModel, QEvent
 from PySide6.QtGui import QTextCursor, QIcon, QAction
@@ -575,6 +575,95 @@ class APIEditorWidget(QWidget):
             if b["widget"] == widget: self.enum_blocks.remove(b); widget.deleteLater(); break
         QTimer.singleShot(100, self.main_win.update_preview)
 
+# --- Preview Window ---
+
+class PreviewWindow(NativeWindowMixin, QMainWindow):
+    """A separate window for Markdown preview."""
+    def __init__(self, parent=None):
+        super().__init__()
+        self.main_win = parent
+        self.setWindowTitle("Markdown Preview - API Doc Generator")
+        self.resize(800, 800)
+        self.setup_native_window(title_bar_height=45)
+        self._init_ui()
+        self.apply_styles()
+        
+    def _init_ui(self):
+        self.central = QWidget(); self.central.setObjectName("centralWidget")
+        self.setCentralWidget(self.central); self.ly = QVBoxLayout(self.central)
+        self.ly.setContentsMargins(15, 10, 15, 15)
+        
+        # Header for Floating Window
+        hh = QHBoxLayout()
+        self.title_label = QLabel("Markdown Preview")
+        self.title_label.setStyleSheet("font-weight: bold;")
+        hh.addWidget(self.title_label); hh.addStretch()
+        
+        self.btn_mode = QPushButton("Show Rendered")
+        self.btn_copy = QPushButton("Copy MD")
+        self.btn_back = QPushButton("Attach to Main")
+        
+        hh.addWidget(self.btn_mode); hh.addWidget(self.btn_copy); hh.addWidget(self.btn_back)
+        self.ly.addLayout(hh)
+        
+        self.preview_text = QTextEdit(); self.preview_text.setReadOnly(True)
+        self.ly.addWidget(self.preview_text)
+        
+        # Title bar buttons for floating window
+        self.title_bar = QWidget(); self.title_bar.setFixedHeight(45); t_ly = QHBoxLayout(self.title_bar)
+        t_ly.setContentsMargins(15, 0, 0, 0)
+        self.win_title = QLabel("Preview Window"); t_ly.addWidget(self.win_title); t_ly.addStretch()
+        self.btn_min = self._create_win_btn("min", self.showMinimized)
+        self.btn_max = self._create_win_btn("max", self._toggle_maximize)
+        self.btn_close = self._create_win_btn("close", self.close, True)
+        t_ly.addWidget(self.btn_min); t_ly.addWidget(self.btn_max); t_ly.addWidget(self.btn_close)
+        
+        # We insert the custom title bar at the top of the main layout
+        self.ly.insertWidget(0, self.title_bar)
+
+    def _create_win_btn(self, n, cb, is_c=False):
+        b = QPushButton(); b.setFixedSize(45, 45); b.setFlat(True); b.clicked.connect(cb); b.setProperty("icon_name", n); b.setObjectName("winBtnClose" if is_c else "winBtn"); return b
+
+    def _toggle_maximize(self):
+        if self.isMaximized(): self.showNormal()
+        else: self.showMaximized()
+        self.apply_styles()
+
+    def apply_styles(self):
+        bg, fg, acc, br, sc = [theme_manager.get_color(k) for k in ["bg_primary", "fg_primary", "accent", "border", "bg_secondary"]]
+        self.apply_mica(dark_mode=theme_manager.current_theme_name != "ocean")
+        ui_font = theme_manager.get_ui_font_base().family()
+        mono_font = theme_manager.get_mono_font().family()
+        
+        scroll_qss = f"QScrollBar:vertical {{ border: none; background: {sc}; width: 10px; margin: 0px; }} QScrollBar::handle:vertical {{ background: {br}; min-height: 20px; border-radius: 5px; }} QScrollBar::handle:vertical:hover {{ background: {acc}; }} QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0px; }} QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: none; }} QScrollBar:horizontal {{ border: none; background: {sc}; height: 10px; margin: 0px; }} QScrollBar::handle:horizontal {{ background: {br}; min-width: 20px; border-radius: 5px; }} QScrollBar::handle:horizontal:hover {{ background: {acc}; }} QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{ width: 0px; }} QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{ background: none; }}"
+        
+        self.setStyleSheet(f"""
+            QWidget {{ background-color: {bg}; color: {fg}; font-family: '{ui_font}'; }}
+            {scroll_qss}
+        """)
+        self.title_bar.setStyleSheet(f"background: transparent;")
+        self.win_title.setStyleSheet(f"font-weight: bold;")
+        
+        for b, n in [(self.btn_min, "min"), (self.btn_max, "max" if not self.isMaximized() else "restore"), (self.btn_close, "close")]:
+            b.setIcon(icon_manager.load_icon(n, fg, 16))
+            b.setStyleSheet(f"QPushButton{{border:none;background:transparent;}}QPushButton:hover{{background:{'#e81123' if n=='close' else 'rgba(128,128,128,0.2)'};}}")
+
+        iq = f"QTextEdit {{ background: {sc}; color: {fg}; border: 1px solid {br}; border-radius: 4px; padding: 5px; font-family: '{ui_font}'; }}"
+        iq_mono = iq.replace(f"font-family: '{ui_font}'", f"font-family: '{mono_font}'")
+        
+        if self.main_win.preview_rendered:
+            self.preview_text.setStyleSheet(iq + scroll_qss)
+        else:
+            self.preview_text.setStyleSheet(iq_mono + scroll_qss)
+            
+        bq = f"QPushButton {{ background: {acc}; color: {theme_manager.get_color('fg_on_accent')}; border-radius: 6px; font-weight: bold; border: none; padding: 5px 15px; font-family: '{ui_font}'; }} QPushButton:hover {{ background: {fg}; color: {bg}; }}"
+        for b in [self.btn_mode, self.btn_copy, self.btn_back]: b.setStyleSheet(bq)
+
+    def closeEvent(self, event):
+        if self.main_win:
+            self.main_win.attach_preview()
+        event.accept()
+
 # --- Main Window ---
 
 class APIDocGeneratorWindow(NativeWindowMixin, QMainWindow):
@@ -582,7 +671,7 @@ class APIDocGeneratorWindow(NativeWindowMixin, QMainWindow):
         super().__init__()
         self.preview_rendered = False
         self.setWindowTitle("API Document Generator")
-        self.resize(1300, 950)
+        self.resize(1000, 950)
         self.setup_native_window(title_bar_height=45)
         self.known_types = self._load_known_types(); self.type_model = QStringListModel(self.known_types); self.api_editors = []
         self._init_ui()
@@ -598,7 +687,8 @@ class APIDocGeneratorWindow(NativeWindowMixin, QMainWindow):
     def _save_known_types(self): config_manager.set("Data", "known_types", json.dumps(self.known_types))
 
     def _init_ui(self):
-        self.central = QWidget(); self.setCentralWidget(self.central); self.main_layout = QVBoxLayout(self.central); self.main_layout.setContentsMargins(0, 0, 0, 0); self.main_layout.setSpacing(0)
+        self.central = QWidget(); self.central.setObjectName("centralWidget"); self.central.setAttribute(Qt.WA_StyledBackground)
+        self.setCentralWidget(self.central); self.main_layout = QVBoxLayout(self.central); self.main_layout.setContentsMargins(0, 0, 0, 0); self.main_layout.setSpacing(0)
         
         self.title_bar = QWidget(); self.title_bar.setFixedHeight(45); t_ly = QHBoxLayout(self.title_bar); t_ly.setContentsMargins(15, 0, 0, 0)
         self.title_label = QLabel("API Document Generator"); self.title_label.setStyleSheet("font-weight: bold;")
@@ -611,9 +701,10 @@ class APIDocGeneratorWindow(NativeWindowMixin, QMainWindow):
         
         self.btn_import = self._create_nav_btn("import", "Import Markdown", self.import_md)
         self.btn_export = self._create_nav_btn("export", "Export HTML", self.export_html)
+        self.btn_preview = self._create_nav_btn("play", "Toggle Preview Dock", self._toggle_preview_visibility)
         self.btn_theme = self._create_nav_btn("settings", "Switch Theme", self._toggle_theme)
         
-        r_ly.addWidget(self.btn_import); r_ly.addWidget(self.btn_export)
+        r_ly.addWidget(self.btn_import); r_ly.addWidget(self.btn_export); r_ly.addWidget(self.btn_preview)
         r_ly.addStretch()
         r_ly.addWidget(self.btn_theme)
 
@@ -642,16 +733,19 @@ class APIDocGeneratorWindow(NativeWindowMixin, QMainWindow):
         
         self.splitter = QSplitter(Qt.Horizontal); self.splitter.addWidget(self.api_tabs)
         
-        p_card = QWidget(); p_ly = QVBoxLayout(p_card); p_ly.setContentsMargins(0, 0, 0, 0)
+        self.p_card = QWidget(); self.p_ly = QVBoxLayout(self.p_card); self.p_ly.setContentsMargins(0, 0, 0, 0)
         ph = QHBoxLayout(); ph.addWidget(QLabel("Markdown Preview:")); ph.addStretch()
         self.btn_mode = QPushButton("Show Rendered"); self.btn_mode.clicked.connect(self._toggle_preview_mode)
         self.btn_copy = QPushButton("Copy MD"); self.btn_copy.clicked.connect(self._copy_to_clipboard)
-        ph.addWidget(self.btn_mode); ph.addWidget(self.btn_copy); p_ly.addLayout(ph)
+        self.btn_pop = QPushButton("Pop-out"); self.btn_pop.clicked.connect(self.detach_preview)
+        ph.addWidget(self.btn_mode); ph.addWidget(self.btn_copy); ph.addWidget(self.btn_pop); self.p_ly.addLayout(ph)
         
         self.preview_text = QTextEdit(); self.preview_text.setReadOnly(True)
-        p_ly.addWidget(self.preview_text)
-        self.splitter.addWidget(p_card)
-        self.splitter.setSizes([400, 800]); c_ly.addWidget(self.splitter)
+        self.p_ly.addWidget(self.preview_text)
+        self.splitter.addWidget(self.p_card)
+        self.splitter.setSizes([450, 550]); c_ly.addWidget(self.splitter)
+        
+        self.floating_preview = None
 
         # Status Bar
         self.status_bar = QWidget(); self.status_bar.setFixedHeight(28); s_ly = QHBoxLayout(self.status_bar); s_ly.setContentsMargins(12, 0, 12, 0)
@@ -819,9 +913,42 @@ class APIDocGeneratorWindow(NativeWindowMixin, QMainWindow):
 
     def _toggle_preview_mode(self):
         self.preview_rendered = not self.preview_rendered
-        self.btn_mode.setText("Show Source" if self.preview_rendered else "Show Rendered")
+        btn_text = "Show Source" if self.preview_rendered else "Show Rendered"
+        self.btn_mode.setText(btn_text)
+        if self.floating_preview:
+            self.floating_preview.btn_mode.setText(btn_text)
+            self.floating_preview.apply_styles()
         self.apply_styles()
         self.update_preview()
+
+    def _toggle_preview_visibility(self):
+        if self.floating_preview:
+            if self.floating_preview.isVisible(): self.floating_preview.hide()
+            else: self.floating_preview.show()
+        else:
+            self.p_card.setVisible(not self.p_card.isVisible())
+
+    def detach_preview(self):
+        if self.floating_preview: return
+        self.floating_preview = PreviewWindow(self)
+        self.floating_preview.btn_mode.clicked.connect(self._toggle_preview_mode)
+        self.floating_preview.btn_copy.clicked.connect(self._copy_to_clipboard)
+        self.floating_preview.btn_back.clicked.connect(self.attach_preview)
+        
+        # Sync content
+        self.floating_preview.preview_text.setHtml(self.preview_text.toHtml())
+        self.p_card.hide()
+        self.floating_preview.show()
+        self.status_label.setText("Preview detached to floating window")
+
+    def attach_preview(self):
+        if not self.floating_preview: return
+        self.floating_preview.hide()
+        self.floating_preview.deleteLater()
+        self.floating_preview = None
+        self.p_card.show()
+        self.update_preview()
+        self.status_label.setText("Preview attached back to main window")
 
     def _copy_to_clipboard(self): 
         content = getattr(self, "last_md", self.preview_text.toPlainText())
@@ -924,6 +1051,14 @@ class APIDocGeneratorWindow(NativeWindowMixin, QMainWindow):
             self.preview_text.setMarkdown(md)
         else:
             self.preview_text.setPlainText(md)
+            
+        if self.floating_preview:
+            if self.preview_rendered:
+                self.floating_preview.preview_text.setMarkdown(md)
+            else:
+                self.floating_preview.preview_text.setPlainText(md)
+            self.floating_preview.apply_styles()
+            
         self.status_label.setText(f"Preview updated | {len(self.api_editors)} API(s) active")
 
     def export_html(self):
@@ -973,9 +1108,8 @@ class APIDocGeneratorWindow(NativeWindowMixin, QMainWindow):
         
         self.setStyleSheet(f"""
             QWidget {{ background-color: {bg}; color: {fg}; font-family: '{ui_font}'; }}
-            QToolTip {{ 
-                background-color: {sc}; 
-                color: {acc}; 
+            QToolTip {{
+                background-color: {sc};                color: {acc}; 
                 border: 1px solid {acc}; 
                 padding: 4px 8px; 
                 border-radius: 4px;
@@ -1035,12 +1169,12 @@ class APIDocGeneratorWindow(NativeWindowMixin, QMainWindow):
         self.status_bar.setStyleSheet(f"background: {sc}; border-top: 1px solid {br}; color: {fg};")
         
         nav_qss = f"QPushButton {{ border: none; border-radius: 8px; background: transparent; }} QPushButton:hover {{ background: {acc}; }}"
-        for b in [self.btn_import, self.btn_export, self.btn_theme]:
+        for b in [self.btn_import, self.btn_export, self.btn_preview, self.btn_theme]:
             b.setStyleSheet(nav_qss)
             b.setIcon(icon_manager.load_icon(b.property("icon_name"), fg, 22))
         
         bq = f"QPushButton {{ background: {acc}; color: {theme_manager.get_color('fg_on_accent')}; border-radius: 6px; font-weight: bold; border: none; padding: 5px 15px; font-family: '{ui_font}'; }} QPushButton:hover {{ background: {fg}; color: {bg}; }}"
-        for b in [self.btn_copy, self.btn_mode]: b.setStyleSheet(bq)
+        for b in [self.btn_copy, self.btn_mode, self.btn_pop]: b.setStyleSheet(bq)
         
         # 6. Editor Specific Styles
         self.doc_title_edit.setStyleSheet(iq)
