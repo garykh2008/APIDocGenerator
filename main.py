@@ -7,10 +7,12 @@ from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, 
     QLabel, QPushButton, QLineEdit, QComboBox, QTableWidget, 
     QTableWidgetItem, QTextEdit, QHeaderView, QFileDialog, QCompleter,
-    QTabWidget, QScrollArea, QFrame, QTabBar, QSplitter
+    QTabWidget, QScrollArea, QFrame, QTabBar, QSplitter, QMenu, QAbstractItemView,
+    QToolTip
 )
-from PySide6.QtCore import Qt, QSize, QTimer, QStringListModel
-from PySide6.QtGui import QTextCursor, QIcon
+from PySide6.QtCore import Qt, QSize, QTimer, QStringListModel, QEvent
+from PySide6.QtGui import QTextCursor, QIcon, QAction
+
 from ui.utils.native_window import NativeWindowMixin
 from ui.utils.icon_manager import icon_manager
 from ui.styles.theme_manager import theme_manager
@@ -36,33 +38,33 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         #resizer {{ width: 4px; cursor: col-resize; background: transparent; position: fixed; left: 300px; top: 0; bottom: 0; z-index: 20; transition: 0.2s; }}
         #resizer:hover, .resizing #resizer {{ background: #3182ce; width: 6px; }}
         #sidebar h3 {{ font-size: 1.2rem; margin: 0 20px 20px 20px; border-bottom: 1px solid #334155; padding-bottom: 10px; color: #f1f5f9; white-space: nowrap; overflow: hidden; }}
-        
+
         #searchInput {{ background: #334155; border: 1px solid #475569; border-radius: 6px; color: white; padding: 10px 12px; margin: 0 20px 20px 20px; outline: none; transition: border-color 0.2s; }}
         #searchInput:focus {{ border-color: #3182ce; }}
-        
+
         #sidebar-links {{ flex: 1; overflow-y: auto; padding: 0 15px; }}
         #sidebar a {{ display: block; color: #94a3b8; text-decoration: none; padding: 8px 12px; border-radius: 6px; margin-bottom: 5px; transition: color 0.2s, background 0.2s; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
         #sidebar a:hover {{ background: rgba(255,255,255,0.1); color: white; }}
         #sidebar a.active {{ background: #3182ce; color: white; font-weight: 600; }}
-        
+
         #content {{ margin-left: 300px; padding: 60px 80px; flex: 1; min-width: 0; background: white; min-height: 100vh; }}
         #doc-header {{ margin-bottom: 60px; border-bottom: 3px solid #3182ce; padding-bottom: 20px; }}
         #doc-header h1 {{ font-size: 2.5rem; color: #0f172a; margin: 0; }}
-        
+
         .api-sec {{ margin-bottom: 80px; border-bottom: 2px solid #f1f5f9; padding-bottom: 40px; }}
         h2 {{ font-size: 2rem; color: #0f172a; border-left: 6px solid #3182ce; padding-left: 20px; margin-bottom: 30px; }}
         h3 {{ font-size: 1.4rem; color: #3182ce; margin-top: 40px; border-bottom: 1px solid #eee; padding-bottom: 5px; }}
         h4 {{ font-size: 1.1rem; color: #2d3748; margin-top: 25px; }}
-        
+
         /* Highlighting container */
         .code-block {{ margin: 15px 0; border-radius: 8px; overflow: hidden; border: 1px solid #1e293b; background: #0d1117; position: relative; }}
         .code-block pre {{ margin: 0 !important; padding: 0 !important; }}
         .code-block code {{ font-family: 'Consolas', monospace !important; font-size: 0.95rem !important; padding: 20px !important; }}
-        
+
         .copy-btn {{ position: absolute; top: 10px; right: 10px; background: rgba(255,255,255,0.1); color: #94a3b8; border: 1px solid #334155; border-radius: 4px; padding: 4px 8px; font-size: 0.75rem; cursor: pointer; transition: all 0.2s; opacity: 0; }}
         .code-block:hover .copy-btn {{ opacity: 1; }}
         .copy-btn:hover {{ background: #3182ce; color: white; border-color: #3182ce; }}
-        
+
         table {{ border-collapse: collapse; width: 100%; margin: 25px 0; border-radius: 8px; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1); }}
         th, td {{ padding: 14px 18px; text-align: left; border-bottom: 1px solid #e2e8f0; }}
         th {{ background-color: #f8fafc; font-weight: 600; color: #475569; text-transform: uppercase; font-size: 0.85rem; }}
@@ -70,16 +72,16 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         .tag {{ display: inline-block; background: #ebf8ff; color: #2c5282; padding: 4px 10px; border-radius: 5px; font-size: 0.85rem; font-weight: 600; margin-bottom: 15px; }}
         ul {{ padding-left: 25px; }}
         li {{ margin-bottom: 8px; }}
-        
+
         #backToTop {{ position: fixed; bottom: 30px; right: 30px; background: #3182ce; color: white; width: 45px; height: 45px; border-radius: 50%; border: none; font-size: 1.2rem; cursor: pointer; display: none; align-items: center; justify-content: center; box-shadow: 0 4px 12px rgba(0,0,0,0.15); z-index: 100; transition: transform 0.2s, background 0.2s; }}
         #backToTop:hover {{ transform: translateY(-3px); background: #2b6cb0; }}
-        
+
         /* Restore inline code style specifically for tables and text */
-        td code, p > code, li > code {{ 
-            background: #f1f5f9; 
-            color: #e53e3e; 
-            padding: 2px 5px; 
-            border-radius: 4px; 
+        td code, p > code, li > code {{
+            background: #f1f5f9;
+            color: #e53e3e;
+            padding: 2px 5px;
+            border-radius: 4px;
             font-family: 'Consolas', monospace;
             font-size: 0.9em;
         }}
@@ -111,7 +113,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             hljs.configure({{ languages: ['c'] }});
             hljs.highlightAll();
         }}
-        
+
         const sidebar = document.getElementById('sidebar');
         const resizer = document.getElementById('resizer');
         const content = document.getElementById('content');
@@ -133,7 +135,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             let newWidth = e.clientX;
             if (newWidth < 150) newWidth = 150;
             if (newWidth > 500) newWidth = 500;
-            
+
             sidebar.style.width = newWidth + 'px';
             resizer.style.left = newWidth + 'px';
             content.style.marginLeft = newWidth + 'px';
@@ -203,6 +205,185 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     </script>
 </body>
 </html>"""
+
+class ModernTableWidget(QTableWidget):
+    """A enhanced QTableWidget with context menu and smart behavior."""
+    def __init__(self, rows, cols, parent_win=None, table_type="param"):
+        super().__init__(rows, cols)
+        self.main_win = parent_win
+        self.table_type = table_type # "param", "struct", "enum"
+        self._init_behavior()
+
+    def _init_behavior(self):
+        # Disable unstable Drag and Drop that conflicts with cellWidgets
+        self.setDragEnabled(False)
+        self.setAcceptDrops(False)
+        self.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.setSelectionMode(QAbstractItemView.SingleSelection)
+        
+        # Style and Headers
+        self.horizontalHeader().setStretchLastSection(True)
+        self.verticalHeader().setVisible(False)
+        self.setShowGrid(False)
+        self.setAlternatingRowColors(True)
+        self.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.customContextMenuRequested.connect(self._show_context_menu)
+        
+        # Auto-height adjustment
+        self.model().rowsInserted.connect(self.adjust_height_dynamic)
+        self.model().rowsRemoved.connect(self.adjust_height_dynamic)
+        self.itemChanged.connect(self._update_item_tooltip)
+        QTimer.singleShot(100, self.adjust_height_dynamic)
+
+    def _update_item_tooltip(self, item):
+        if item and item.text():
+            item.setToolTip(item.text())
+
+    def viewportEvent(self, event):
+        if event.type() == QEvent.ToolTip:
+            idx = self.indexAt(event.pos())
+            if idx.isValid():
+                # For columns with cellWidgets (like QLineEdit), we let the widget handle its own tooltip
+                # to avoid focus/event conflicts. Only show tooltip for regular items.
+                w = self.cellWidget(idx.row(), idx.column())
+                if w: return super().viewportEvent(event)
+                
+                item = self.item(idx.row(), idx.column())
+                if item and (text := item.text()):
+                    QToolTip.showText(event.globalPos(), text, self.viewport())
+                    return True
+        return super().viewportEvent(event)
+
+    def adjust_height_dynamic(self):
+        row_count = self.rowCount()
+        header_h = self.horizontalHeader().height() if self.horizontalHeader().isVisible() else 0
+        if header_h <= 0: header_h = 35
+        row_h = self.rowHeight(0) if row_count > 0 else 38
+        if row_h < 38: 
+            row_h = 38
+            for r in range(row_count): self.setRowHeight(r, 38)
+        total_h = header_h + (row_count * row_h) + 15
+        self.setFixedHeight(min(max(total_h, 100), 500))
+
+    def _show_context_menu(self, pos):
+        menu = QMenu(self)
+        idx = self.indexAt(pos)
+        curr_row = idx.row() if idx.isValid() else -1
+
+        act_add_above = QAction("Insert Row Above", self)
+        act_add_above.triggered.connect(lambda: self.add_row(curr_row if curr_row >= 0 else self.rowCount()))
+        
+        act_add_below = QAction("Insert Row Below", self)
+        act_add_below.triggered.connect(lambda: self.add_row(curr_row + 1 if curr_row >= 0 else self.rowCount()))
+        
+        act_remove = QAction("Remove Selected Row", self)
+        act_remove.triggered.connect(lambda: self.remove_row(curr_row))
+        act_remove.setEnabled(curr_row >= 0)
+
+        act_move_up = QAction("Move Up", self)
+        act_move_up.triggered.connect(lambda: self._move_row_manual(curr_row, -1))
+        act_move_up.setEnabled(curr_row > 0)
+
+        act_move_down = QAction("Move Down", self)
+        act_move_down.triggered.connect(lambda: self._move_row_manual(curr_row, 1))
+        act_move_down.setEnabled(curr_row >= 0 and curr_row < self.rowCount() - 1)
+
+        menu.addAction(act_add_above)
+        menu.addAction(act_add_below)
+        menu.addSeparator()
+        menu.addAction(act_move_up)
+        menu.addAction(act_move_down)
+        menu.addSeparator()
+        menu.addAction(act_remove)
+        menu.exec(self.viewport().mapToGlobal(pos))
+
+    def _move_row_manual(self, row, delta):
+        target = row + delta
+        if 0 <= target < self.rowCount():
+            self.model().blockSignals(True)
+            self.blockSignals(True)
+            try:
+                # Store data and widgets
+                row_items = []
+                for c in range(self.columnCount()):
+                    it = self.takeItem(row, c)
+                    w = self.cellWidget(row, c)
+                    if w: w.setParent(self)
+                    row_items.append((it, w))
+                
+                self.removeRow(row)
+                self.insertRow(target)
+                for c, (it, w) in enumerate(row_items):
+                    if it: self.setItem(target, c, it)
+                    if w: self.setCellWidget(target, c, w)
+                
+                self.setCurrentCell(target, 0)
+            finally:
+                self.model().blockSignals(False)
+                self.blockSignals(False)
+            
+            if self.main_win: self.main_win.update_preview()
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Delete:
+            curr = self.currentRow()
+            if curr >= 0: self.remove_row(curr)
+        elif event.key() == Qt.Key_Tab:
+            if self.rowCount() > 0 and self.currentRow() == self.rowCount() - 1 and self.currentColumn() == self.columnCount() - 1:
+                self.add_row(self.rowCount())
+                self.setCurrentCell(self.rowCount() - 1, 0)
+                return
+        elif event.modifiers() & Qt.ControlModifier:
+            if event.key() == Qt.Key_Up:
+                curr = self.currentRow()
+                if curr > 0: self._move_row_manual(curr, -1)
+                return
+            elif event.key() == Qt.Key_Down:
+                curr = self.currentRow()
+                if curr >= 0 and curr < self.rowCount() - 1: self._move_row_manual(curr, 1)
+                return
+        super().keyPressEvent(event)
+
+    def add_row(self, row=-1, silent=False):
+        if row < 0: row = self.rowCount()
+        was_blocked = self.blockSignals(True)
+        self.insertRow(row)
+        self.setup_row(row)
+        self.blockSignals(was_blocked)
+        if not silent and self.main_win: self.main_win.update_preview()
+        self.setCurrentCell(row, 0)
+
+    def setup_row(self, row):
+        """Initializes widgets and items for a newly inserted row."""
+        self.setItem(row, 0, QTableWidgetItem(""))
+        is_enum = (self.table_type == "enum")
+        if not is_enum:
+            if self.columnCount() == 3: # Struct
+                if self.main_win:
+                    te = QLineEdit()
+                    te.setProperty("persistent", True)
+                    te.setMinimumWidth(100)
+                    te.textChanged.connect(lambda t, w=te: w.setToolTip(t))
+                    
+                    comp = QCompleter(self.main_win.type_model)
+                    comp.setCaseSensitivity(Qt.CaseInsensitive)
+                    comp.setCompletionMode(QCompleter.PopupCompletion)
+                    te.setCompleter(comp)
+                    te.textChanged.connect(self.main_win.update_preview)
+                    te.editingFinished.connect(lambda t=te: self.main_win._check_new_type(t.text()))
+                    self.setCellWidget(row, 1, te)
+                self.setItem(row, 2, QTableWidgetItem(""))
+            else: # Param
+                self.setItem(row, 1, QTableWidgetItem(""))
+        else: # Enum
+            self.setItem(row, 1, QTableWidgetItem(""))
+
+    def remove_row(self, row=-1):
+        if row < 0: row = self.currentRow()
+        if row >= 0 and row < self.rowCount():
+            self.removeRow(row)
+            self.setCurrentCell(-1, -1)
+            if self.main_win: self.main_win.update_preview()
 
 # --- Widgets ---
 
@@ -278,16 +459,15 @@ class APIEditorWidget(QWidget):
 
         # - Parameters Section
         self.scroll_ly.addLayout(self._create_section_header("Parameters"))
-        self.param_table = QTableWidget(0, 2)
+        self.param_table = ModernTableWidget(0, 2, self.main_win, "param")
         self.param_table.setHorizontalHeaderLabels(["Parameter Name", "Description"])
         self.param_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
-        self.param_table.setFixedHeight(180)
         self.param_table.itemChanged.connect(self.main_win.update_preview)
         self.scroll_ly.addWidget(self.param_table)
         
         pb = QHBoxLayout()
-        self.btn_add_p = QPushButton("Add Param"); self.btn_add_p.clicked.connect(lambda: self.main_win._add_row(self.param_table))
-        self.btn_rem_p = QPushButton("Remove Selected"); self.btn_rem_p.clicked.connect(lambda: self.main_win._remove_row(self.param_table))
+        self.btn_add_p = QPushButton("Add Param"); self.btn_add_p.clicked.connect(lambda: self.param_table.add_row())
+        self.btn_rem_p = QPushButton("Remove Selected"); self.btn_rem_p.clicked.connect(lambda: self.param_table.remove_row())
         pb.addWidget(self.btn_add_p); pb.addWidget(self.btn_rem_p); pb.addStretch()
         self.scroll_ly.addLayout(pb)
 
@@ -351,12 +531,12 @@ class APIEditorWidget(QWidget):
         bd = QPushButton(); bd.setFixedSize(30, 30); bd.setIcon(icon_manager.load_icon("close", "#e81123", 14))
         bd.clicked.connect(lambda: self.remove_struct_block(block)); header.addWidget(bd); ly.addLayout(header)
         
-        tb = QTableWidget(0, 3); tb.setHorizontalHeaderLabels(["Member", "Type", "Desc."])
-        tb.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch); tb.setFixedHeight(120)
+        tb = ModernTableWidget(0, 3, self.main_win, "struct"); tb.setHorizontalHeaderLabels(["Member", "Type", "Desc."])
+        tb.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         tb.itemChanged.connect(self.main_win.update_preview); ly.addWidget(tb)
         
-        bs = QHBoxLayout(); ab = QPushButton("Add Member"); ab.clicked.connect(lambda: self.main_win._add_row(tb))
-        rb = QPushButton("Remove Selected"); rb.clicked.connect(lambda: self.main_win._remove_row(tb))
+        bs = QHBoxLayout(); ab = QPushButton("Add Member"); ab.clicked.connect(lambda: tb.add_row())
+        rb = QPushButton("Remove Selected"); rb.clicked.connect(lambda: tb.remove_row())
         bs.addWidget(ab); bs.addWidget(rb); bs.addStretch(); ly.addLayout(bs)
         
         self.s_list_layout.addWidget(block)
@@ -377,12 +557,12 @@ class APIEditorWidget(QWidget):
         bd = QPushButton(); bd.setFixedSize(30, 30); bd.setIcon(icon_manager.load_icon("close", "#e81123", 14))
         bd.clicked.connect(lambda: self.remove_enum_block(block)); header.addWidget(bd); ly.addLayout(header)
         
-        tb = QTableWidget(0, 2); tb.setHorizontalHeaderLabels(["Member", "Value"])
-        tb.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch); tb.setFixedHeight(120)
+        tb = ModernTableWidget(0, 2, self.main_win, "enum"); tb.setHorizontalHeaderLabels(["Member", "Value"])
+        tb.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         tb.itemChanged.connect(self.main_win.update_preview); ly.addWidget(tb)
         
-        bs = QHBoxLayout(); ab = QPushButton("Add Item"); ab.clicked.connect(lambda: self.main_win._add_row(tb, is_enum=True))
-        rb = QPushButton("Remove Selected"); rb.clicked.connect(lambda: self.main_win._remove_row(tb))
+        bs = QHBoxLayout(); ab = QPushButton("Add Item"); ab.clicked.connect(lambda: tb.add_row())
+        rb = QPushButton("Remove Selected"); rb.clicked.connect(lambda: tb.remove_row())
         bs.addWidget(ab); bs.addWidget(rb); bs.addStretch(); ly.addLayout(bs)
         
         self.e_list_layout.addWidget(block)
@@ -595,7 +775,9 @@ class APIDocGeneratorWindow(NativeWindowMixin, QMainWindow):
             editor.desc_edit.setText("; ".join([b.strip() for b in bullets]) if bullets else desc_text.strip())
             p_raw = extract_block("Parameters")
             for pl in re.findall(r'^\s*\*\s+`(.+?)`\s+-\s+(.+)', p_raw, re.MULTILINE):
-                r = editor.param_table.rowCount(); editor.param_table.insertRow(r); editor.param_table.setItem(r, 0, QTableWidgetItem(pl[0].strip())); editor.param_table.setItem(r, 1, QTableWidgetItem(pl[1].strip()))
+                r = editor.param_table.rowCount(); editor.param_table.add_row(r, silent=True)
+                editor.param_table.item(r, 0).setText(pl[0].strip())
+                editor.param_table.item(r, 1).setText(pl[1].strip())
             editor.source_edit.setText(extract_block("Source").replace("* ", "").strip())
             se_raw = extract_block("Structures and Enums")
             for tm in re.finditer(r'(?:^|\n)\s*\*\s+(struct\s+\w+)[\s\S]+?(\| Member[\s\S]+?)(?=\n\s*\*|$)', "\n"+se_raw):
@@ -604,7 +786,11 @@ class APIDocGeneratorWindow(NativeWindowMixin, QMainWindow):
                     if "----" in row or "Member" in row: continue
                     cols = [c.strip().strip("`") for c in row.strip().strip("|").split("|")]
                     if len(cols) >= 3:
-                        r=blk["table"].rowCount(); blk["table"].insertRow(r); blk["table"].setItem(r,0,QTableWidgetItem(cols[0])); te=QLineEdit(cols[1]); blk["table"].setCellWidget(r,1,te); blk["table"].setItem(r,2,QTableWidgetItem(cols[2]))
+                        r=blk["table"].rowCount(); blk["table"].add_row(r, silent=True)
+                        blk["table"].item(r, 0).setText(cols[0])
+                        w = blk["table"].cellWidget(r, 1)
+                        if isinstance(w, QLineEdit): w.setText(cols[1])
+                        blk["table"].item(r, 2).setText(cols[2])
             for em in re.finditer(r'(?:^|\n)\s*\*\s+(enum\s+\w+)[\s\S]+?```c\n([\s\S]+?)\n\s*```', "\n"+se_raw):
                 blk = editor.add_enum_block(); blk["name_edit"].setText(em.group(1).strip())
                 for mb_line in em.group(2).strip().split('\n'):
@@ -612,8 +798,9 @@ class APIDocGeneratorWindow(NativeWindowMixin, QMainWindow):
                     if mb_match:
                         m_name, m_val = mb_match.group(1), mb_match.group(2)
                         if m_name not in ["enum", em.group(1).split()[-1]]:
-                            r=blk["table"].rowCount(); blk["table"].insertRow(r); blk["table"].setItem(r,0,QTableWidgetItem(m_name))
-                            if m_val: blk["table"].setItem(r, 1, QTableWidgetItem(m_val.strip().rstrip(',')))
+                            r=blk["table"].rowCount(); blk["table"].add_row(r, silent=True)
+                            blk["table"].item(r, 0).setText(m_name)
+                            if m_val: blk["table"].item(r, 1).setText(m_val.strip().rstrip(','))
         self.update_preview()
 
     def _create_win_btn(self, n, cb, is_c=False):
@@ -639,18 +826,6 @@ class APIDocGeneratorWindow(NativeWindowMixin, QMainWindow):
         content = getattr(self, "last_md", self.preview_text.toPlainText())
         QApplication.clipboard().setText(content)
         self.status_label.setText("Markdown copied to clipboard!")
-
-    def _add_row(self, table, is_enum=False):
-        r = table.rowCount(); table.insertRow(r); table.setItem(r, 0, QTableWidgetItem(""))
-        if not is_enum:
-            if table.columnCount() == 3:
-                te = QLineEdit(); te.setCompleter(QCompleter(self.type_model)); te.textChanged.connect(self.update_preview); te.editingFinished.connect(lambda: self._check_new_type(te.text())); table.setCellWidget(r, 1, te); table.setItem(r, 2, QTableWidgetItem(""))
-            else: table.setItem(r, 1, QTableWidgetItem(""))
-        else: table.setItem(r, 1, QTableWidgetItem(""))
-        self.update_preview()
-
-    def _remove_row(self, table):
-        if table.currentRow() >= 0: table.removeRow(table.currentRow()); self.update_preview()
 
     def _check_new_type(self, txt):
         if txt and txt not in self.known_types: self.known_types.append(txt); self.known_types.sort(); self.type_model.setStringList(self.known_types); self._save_known_types()
@@ -795,7 +970,14 @@ class APIDocGeneratorWindow(NativeWindowMixin, QMainWindow):
         
         self.setStyleSheet(f"""
             QWidget {{ background-color: {bg}; color: {fg}; font-family: '{ui_font}'; }}
-            QToolTip {{ background-color: {sc}; color: {fg}; border: 1px solid {br}; padding: 5px; border-radius: 3px; }}
+            QToolTip {{ 
+                background-color: {sc}; 
+                color: {acc}; 
+                border: 1px solid {acc}; 
+                padding: 4px 8px; 
+                border-radius: 4px;
+                font-weight: bold;
+            }}
             {scroll_qss}
         """)
         self.title_label.setStyleSheet(f"color: {fg}; font-family: '{ui_font}'; font-weight: bold; background: transparent;")
@@ -805,6 +987,27 @@ class APIDocGeneratorWindow(NativeWindowMixin, QMainWindow):
         
         iq = f"QLineEdit, QTextEdit, QTableWidget {{ background: {sc}; color: {fg}; border: 1px solid {br}; border-radius: 4px; padding: 5px; font-family: '{ui_font}'; }}"
         iq_mono = iq.replace(f"font-family: '{ui_font}'", f"font-family: '{mono_font}'")
+        
+        # Style for QLineEdit when used inside QTableWidget (cellWidget)
+        it_qss = f"""
+            QTableWidget QLineEdit[persistent="true"] {{ 
+                background: transparent; 
+                border: none; 
+                padding: 0px; 
+                margin: 0px; 
+                color: {fg}; 
+                font-family: '{mono_font}'; 
+            }}
+            QTableWidget QLineEdit {{ 
+                background: {sc}; 
+                border: 1px solid {acc}; 
+                border-radius: 0px;
+                color: {fg}; 
+                font-family: '{ui_font}'; 
+                padding: 0px 3px;
+                margin: 0px;
+            }}
+        """
         
         iq += "QTabWidget::pane { border: 1px solid " + br + "; } "
         iq += "QTabBar::tab { background: " + bg + "; color: " + fg + "; padding: 8px 15px; border: 1px solid " + br + "; min-width: 80px; } "
@@ -829,9 +1032,31 @@ class APIDocGeneratorWindow(NativeWindowMixin, QMainWindow):
         # 6. Editor Specific Styles
         self.doc_title_edit.setStyleSheet(iq)
         self.splitter.setStyleSheet(f"QSplitter::handle {{ background: {br}; }}")
+        
+        hq = f"QHeaderView::section {{ background: {sc}; color: {acc}; padding: 5px; border: none; border-bottom: 1px solid {br}; font-weight: bold; font-family: '{ui_font}'; }}"
+        sq = f"""
+            QTableWidget {{ 
+                selection-background-color: {acc}; 
+                selection-color: {theme_manager.get_color('fg_on_accent')}; 
+                alternate-background-color: {theme_manager.get_color('bg_primary')}; 
+                background-color: {sc};
+                gridline-color: transparent;
+                outline: none;
+            }}
+            QTableWidget::item:selected {{ background-color: {acc}; color: {theme_manager.get_color('fg_on_accent')}; }}
+            QTableWidget::item {{ border: none; padding: 4px 6px; }}
+            QTableWidget::item:focus {{ border: none; outline: none; }}
+        """
+
         for ed in self.api_editors:
             for w in [ed.name_edit, ed.desc_edit, ed.source_edit, ed.scroll, ed.param_table, ed.s_container, ed.e_container]: 
-                w.setStyleSheet(iq)
+                w.setStyleSheet(iq + sq + it_qss)
+            ed.param_table.horizontalHeader().setStyleSheet(hq)
+            # Optimize column widths
+            ed.param_table.setColumnWidth(0, 150)
+            ed.param_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Interactive)
+            ed.param_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+
             ed.proto_edit.setStyleSheet(iq_mono)
             
             # Icons for API level buttons
@@ -847,7 +1072,22 @@ class APIDocGeneratorWindow(NativeWindowMixin, QMainWindow):
             for blk in ed.struct_blocks + ed.enum_blocks:
                 blk["widget"].setStyleSheet(f".QFrame {{ background: {bg}; border: 1px solid {br}; border-radius: 6px; padding: 5px; }}")
                 blk["name_edit"].setStyleSheet(iq)
-                blk["table"].setStyleSheet(iq_mono)
+                blk["table"].setStyleSheet(iq_mono + sq + it_qss)
+                blk["table"].horizontalHeader().setStyleSheet(hq)
+                
+                # Optimize column widths for blocks
+                if blk["table"].columnCount() == 3: # Struct
+                    blk["table"].setColumnWidth(0, 120)
+                    blk["table"].setColumnWidth(1, 180) # Increased from 120
+                    blk["table"].horizontalHeader().setSectionResizeMode(0, QHeaderView.Interactive)
+                    blk["table"].horizontalHeader().setSectionResizeMode(1, QHeaderView.Interactive)
+                    blk["table"].horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
+                else: # Enum
+                    blk["table"].setColumnWidth(0, 150)
+                    blk["table"].horizontalHeader().setSectionResizeMode(0, QHeaderView.Interactive)
+                    blkSection = blk["table"].horizontalHeader()
+                    blkSection.setSectionResizeMode(1, QHeaderView.Stretch)
+
                 # Icons for block level buttons
                 blk["btns"][0].setIcon(icon_manager.load_icon("plus", ic_fg, 14)) # Add Member/Item
                 blk["btns"][1].setIcon(icon_manager.load_icon("trash", ic_fg, 14)) # Remove Selected
