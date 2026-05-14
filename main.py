@@ -24,6 +24,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 <head>
     <meta charset='UTF-8'>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{doc_title}</title>
     <!-- Use standard CDN for reliability, works online. For offline, we use direct CSS -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css">
     <style>
@@ -45,6 +46,9 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         #sidebar a.active {{ background: #3182ce; color: white; font-weight: 600; }}
         
         #content {{ margin-left: 300px; padding: 60px 80px; flex: 1; min-width: 0; background: white; min-height: 100vh; }}
+        #doc-header {{ margin-bottom: 60px; border-bottom: 3px solid #3182ce; padding-bottom: 20px; }}
+        #doc-header h1 {{ font-size: 2.5rem; color: #0f172a; margin: 0; }}
+        
         .api-sec {{ margin-bottom: 80px; border-bottom: 2px solid #f1f5f9; padding-bottom: 40px; }}
         h2 {{ font-size: 2rem; color: #0f172a; border-left: 6px solid #3182ce; padding-left: 20px; margin-bottom: 30px; }}
         h3 {{ font-size: 1.4rem; color: #3182ce; margin-top: 40px; border-bottom: 1px solid #eee; padding-bottom: 5px; }}
@@ -91,6 +95,9 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     </div>
     <div id="resizer"></div>
     <div id='content'>
+        <div id="doc-header">
+            <h1>{doc_title}</h1>
+        </div>
         {main_content}
     </div>
     <button id="backToTop" title="Back to Top">↑</button>
@@ -200,7 +207,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 # --- Widgets ---
 
 class APIEditorWidget(QWidget):
-    """Encapsulates the editor for a single API entry."""
+    """Encapsulates the editor for a single API entry with a modern, flattened layout."""
     def __init__(self, main_win):
         super().__init__()
         self.main_win = main_win
@@ -230,7 +237,15 @@ class APIEditorWidget(QWidget):
         layout.addLayout(top_box)
 
         # 2. Prototype Section
-        layout.addWidget(QLabel("Prototype (C Function Signature):"))
+        proto_header = QHBoxLayout()
+        proto_header.addWidget(QLabel("Prototype (C Function Signature):"))
+        proto_header.addStretch()
+        self.btn_parse = QPushButton("Parse Parameters")
+        self.btn_parse.setFixedHeight(24)
+        self.btn_parse.clicked.connect(self.parse_prototype)
+        proto_header.addWidget(self.btn_parse)
+        layout.addLayout(proto_header)
+
         self.proto_edit = QTextEdit()
         self.proto_edit.setPlaceholderText("enum rtw_phl_status\nrtw_phl_api(void *phl, ...)")
         self.proto_edit.setFixedHeight(80)
@@ -252,54 +267,81 @@ class APIEditorWidget(QWidget):
         row2.addWidget(self.source_edit, 1)
         layout.addLayout(row2)
 
-        # 4. Detailed Data Sub-Tabs
-        self.sub_tabs = QTabWidget()
-        
-        # - Parameters Tab
-        self.tab_params = QWidget()
-        p_ly = QVBoxLayout(self.tab_params)
+        # 4. Detailed Sections (Flattened Scroll View)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.NoFrame)
+        self.scroll_content = QWidget()
+        self.scroll_ly = QVBoxLayout(self.scroll_content)
+        self.scroll_ly.setContentsMargins(0, 10, 5, 10)
+        self.scroll_ly.setSpacing(20)
+
+        # - Parameters Section
+        self.scroll_ly.addLayout(self._create_section_header("Parameters"))
         self.param_table = QTableWidget(0, 2)
         self.param_table.setHorizontalHeaderLabels(["Parameter Name", "Description"])
         self.param_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.param_table.setFixedHeight(180)
         self.param_table.itemChanged.connect(self.main_win.update_preview)
-        p_ly.addWidget(self.param_table)
+        self.scroll_ly.addWidget(self.param_table)
         
         pb = QHBoxLayout()
-        self.btn_add_p = QPushButton("Add Param")
-        self.btn_add_p.clicked.connect(lambda: self.main_win._add_row(self.param_table))
-        self.btn_rem_p = QPushButton("Remove Selected")
-        self.btn_rem_p.clicked.connect(lambda: self.main_win._remove_row(self.param_table))
+        self.btn_add_p = QPushButton("Add Param"); self.btn_add_p.clicked.connect(lambda: self.main_win._add_row(self.param_table))
+        self.btn_rem_p = QPushButton("Remove Selected"); self.btn_rem_p.clicked.connect(lambda: self.main_win._remove_row(self.param_table))
         pb.addWidget(self.btn_add_p); pb.addWidget(self.btn_rem_p); pb.addStretch()
-        p_ly.addLayout(pb)
-        self.sub_tabs.addTab(self.tab_params, "Parameters")
+        self.scroll_ly.addLayout(pb)
 
-        # - Structures Tab
-        self.tab_structs = QWidget()
-        s_ly = QVBoxLayout(self.tab_structs)
-        self.btn_new_s = QPushButton("Add New Structure")
-        self.btn_new_s.clicked.connect(self.add_struct_block)
-        s_ly.addWidget(self.btn_new_s)
-        
-        self.s_scroll = QScrollArea(); self.s_scroll.setWidgetResizable(True)
-        self.s_container = QWidget(); self.s_list_layout = QVBoxLayout(self.s_container)
-        self.s_list_layout.addStretch(); self.s_scroll.setWidget(self.s_container)
-        s_ly.addWidget(self.s_scroll)
-        self.sub_tabs.addTab(self.tab_structs, "Structures")
+        # - Structures Section
+        self.scroll_ly.addSpacing(10)
+        self.scroll_ly.addLayout(self._create_section_header("Structures"))
+        self.btn_new_s = QPushButton("Add New Structure"); self.btn_new_s.clicked.connect(self.add_struct_block)
+        self.scroll_ly.addWidget(self.btn_new_s)
+        self.s_container = QWidget(); self.s_list_layout = QVBoxLayout(self.s_container); self.s_list_layout.setContentsMargins(0, 0, 0, 0); self.s_list_layout.setSpacing(15)
+        self.scroll_ly.addWidget(self.s_container)
 
-        # - Enums Tab
-        self.tab_enums = QWidget()
-        e_ly = QVBoxLayout(self.tab_enums)
-        self.btn_new_e = QPushButton("Add New Enum")
-        self.btn_new_e.clicked.connect(self.add_enum_block)
-        e_ly.addWidget(self.btn_new_e)
-        
-        self.e_scroll = QScrollArea(); self.e_scroll.setWidgetResizable(True)
-        self.e_container = QWidget(); self.e_list_layout = QVBoxLayout(self.e_container)
-        self.e_list_layout.addStretch(); self.e_scroll.setWidget(self.e_container)
-        e_ly.addWidget(self.e_scroll)
-        self.sub_tabs.addTab(self.tab_enums, "Enums")
+        # - Enums Section
+        self.scroll_ly.addSpacing(10)
+        self.scroll_ly.addLayout(self._create_section_header("Enums"))
+        self.btn_new_e = QPushButton("Add New Enum"); self.btn_new_e.clicked.connect(self.add_enum_block)
+        self.scroll_ly.addWidget(self.btn_new_e)
+        self.e_container = QWidget(); self.e_list_layout = QVBoxLayout(self.e_container); self.e_list_layout.setContentsMargins(0, 0, 0, 0); self.e_list_layout.setSpacing(15)
+        self.scroll_ly.addWidget(self.e_container)
 
-        layout.addWidget(self.sub_tabs)
+        self.scroll_ly.addStretch()
+        self.scroll.setWidget(self.scroll_content)
+        layout.addWidget(self.scroll)
+
+    def _create_section_header(self, text):
+        ly = QHBoxLayout()
+        lbl = QLabel(f"<b>{text.upper()}</b>")
+        lbl.setStyleSheet("color: #3182ce; letter-spacing: 1px;")
+        line = QFrame(); line.setFrameShape(QFrame.HLine); line.setFrameShadow(QFrame.Sunken)
+        line.setStyleSheet("background: rgba(128,128,128,0.2);")
+        ly.addWidget(lbl)
+        ly.addWidget(line, 1)
+        return ly
+
+    def parse_prototype(self):
+        txt = self.proto_edit.toPlainText().strip()
+        match = re.search(r'\((.*)\)', txt, re.DOTALL)
+        if match:
+            params_raw = match.group(1).split(',')
+            for p in params_raw:
+                p = p.strip()
+                if not p or p == "void": continue
+                # Basic heuristic: last word is the name
+                parts = p.split()
+                name = parts[-1].strip('*').strip()
+                # Check if already exists
+                exists = False
+                for r in range(self.param_table.rowCount()):
+                    if self.param_table.item(r, 0) and self.param_table.item(r, 0).text() == name:
+                        exists = True; break
+                if not exists:
+                    row = self.param_table.rowCount(); self.param_table.insertRow(row)
+                    self.param_table.setItem(row, 0, QTableWidgetItem(name))
+                    self.param_table.setItem(row, 1, QTableWidgetItem(""))
+            self.main_win.update_preview()
 
     def add_struct_block(self):
         block = QFrame(); block.setFrameShape(QFrame.StyledPanel); ly = QVBoxLayout(block)
@@ -317,7 +359,7 @@ class APIEditorWidget(QWidget):
         rb = QPushButton("Remove Selected"); rb.clicked.connect(lambda: self.main_win._remove_row(tb))
         bs.addWidget(ab); bs.addWidget(rb); bs.addStretch(); ly.addLayout(bs)
         
-        self.s_list_layout.insertWidget(self.s_list_layout.count()-1, block)
+        self.s_list_layout.addWidget(block)
         block_data = {"widget": block, "name_edit": ne, "table": tb, "btns": [ab, rb, bd]}
         self.struct_blocks.append(block_data); self.main_win.apply_styles(); self.main_win.update_preview()
         return block_data
@@ -343,7 +385,7 @@ class APIEditorWidget(QWidget):
         rb = QPushButton("Remove Selected"); rb.clicked.connect(lambda: self.main_win._remove_row(tb))
         bs.addWidget(ab); bs.addWidget(rb); bs.addStretch(); ly.addLayout(bs)
         
-        self.e_list_layout.insertWidget(self.e_list_layout.count()-1, block)
+        self.e_list_layout.addWidget(block)
         block_data = {"widget": block, "name_edit": ne, "table": tb, "btns": [ab, rb, bd]}
         self.enum_blocks.append(block_data); self.main_win.apply_styles(); self.main_win.update_preview()
         return block_data
@@ -358,6 +400,7 @@ class APIEditorWidget(QWidget):
 class APIDocGeneratorWindow(NativeWindowMixin, QMainWindow):
     def __init__(self):
         super().__init__()
+        self.preview_rendered = False
         self.setWindowTitle("API Document Generator")
         self.resize(1100, 950)
         self.setup_native_window(title_bar_height=45)
@@ -383,37 +426,133 @@ class APIDocGeneratorWindow(NativeWindowMixin, QMainWindow):
         self.btn_min = self._create_win_btn("min", self.showMinimized); self.btn_max = self._create_win_btn("max", self._toggle_maximize); self.btn_close = self._create_win_btn("close", self.close, True)
         t_ly.addWidget(self.btn_min); t_ly.addWidget(self.btn_max); t_ly.addWidget(self.btn_close); self.main_layout.addWidget(self.title_bar)
 
-        content = QWidget(); self.main_layout.addWidget(content); c_ly = QVBoxLayout(content); c_ly.setContentsMargins(15, 15, 15, 15); c_ly.setSpacing(10)
-        m_bar = QHBoxLayout()
-        self.btn_add_api = QPushButton("Add New API"); self.btn_add_api.clicked.connect(self.add_api_tab)
-        self.btn_rem_api = QPushButton("Delete Current API"); self.btn_rem_api.clicked.connect(self.remove_api_tab)
-        self.btn_import = QPushButton("Import MD"); self.btn_import.clicked.connect(self.import_md)
-        self.btn_export = QPushButton("Export Interactive HTML"); self.btn_export.clicked.connect(self.export_html)
-        m_bar.addWidget(self.btn_add_api); m_bar.addWidget(self.btn_rem_api); m_bar.addWidget(self.btn_import); m_bar.addStretch(); m_bar.addWidget(self.btn_export); c_ly.addLayout(m_bar)
+        # Side Rail for Navigation
+        self.rail = QFrame(); self.rail.setFixedWidth(65); r_ly = QVBoxLayout(self.rail); r_ly.setContentsMargins(8, 15, 8, 15); r_ly.setSpacing(15); r_ly.setAlignment(Qt.AlignTop)
+        
+        self.btn_import = self._create_nav_btn("import", "Import Markdown", self.import_md)
+        self.btn_export = self._create_nav_btn("export", "Export HTML", self.export_html)
+        self.btn_theme = self._create_nav_btn("settings", "Switch Theme", self._toggle_theme)
+        
+        r_ly.addWidget(self.btn_import); r_ly.addWidget(self.btn_export)
+        r_ly.addStretch()
+        r_ly.addWidget(self.btn_theme)
 
-        self.api_tabs = QTabWidget(); self.api_tabs.currentChanged.connect(self.update_preview)
-        self.splitter = QSplitter(Qt.Vertical); self.splitter.addWidget(self.api_tabs)
-        p_card = QWidget(); p_ly = QVBoxLayout(p_card); p_ly.setContentsMargins(0, 10, 0, 0)
+        # Main Workspace
+        workspace = QWidget(); w_ly = QHBoxLayout(workspace); w_ly.setContentsMargins(0, 0, 0, 0); w_ly.setSpacing(0)
+        w_ly.addWidget(self.rail)
+        
+        content = QWidget(); w_ly.addWidget(content); c_ly = QVBoxLayout(content); c_ly.setContentsMargins(15, 15, 15, 15); c_ly.setSpacing(10)
+        
+        # Doc Title Row
+        title_row = QHBoxLayout()
+        title_row.addWidget(QLabel("Document Title:"))
+        self.doc_title_edit = QLineEdit("API Documentation")
+        self.doc_title_edit.textChanged.connect(self.update_preview)
+        title_row.addWidget(self.doc_title_edit)
+        c_ly.addLayout(title_row)
+        
+        self.main_layout.addWidget(workspace)
+
+        # Body with Splitter
+        self.api_tabs = QTabWidget()
+        self.api_tabs.setTabsClosable(True)
+        self.api_tabs.tabCloseRequested.connect(self.remove_api_tab)
+        self.api_tabs.tabBar().tabBarClicked.connect(self._on_tab_bar_clicked)
+        self.api_tabs.currentChanged.connect(self._on_tab_current_changed)
+        
+        self.splitter = QSplitter(Qt.Horizontal); self.splitter.addWidget(self.api_tabs)
+        
+        p_card = QWidget(); p_ly = QVBoxLayout(p_card); p_ly.setContentsMargins(0, 0, 0, 0)
         ph = QHBoxLayout(); ph.addWidget(QLabel("Markdown Preview:")); ph.addStretch()
-        self.btn_copy = QPushButton("Copy MD"); self.btn_copy.clicked.connect(self._copy_to_clipboard); self.btn_theme = QPushButton("Switch Theme"); self.btn_theme.clicked.connect(self._toggle_theme)
-        ph.addWidget(self.btn_copy); ph.addWidget(self.btn_theme); p_ly.addLayout(ph)
-        self.preview_text = QTextEdit(); self.preview_text.setReadOnly(True); p_ly.addWidget(self.preview_text)
-        self.splitter.addWidget(p_card); self.splitter.setSizes([600, 400]); c_ly.addWidget(self.splitter)
+        self.btn_mode = QPushButton("Show Rendered"); self.btn_mode.clicked.connect(self._toggle_preview_mode)
+        self.btn_copy = QPushButton("Copy MD"); self.btn_copy.clicked.connect(self._copy_to_clipboard)
+        ph.addWidget(self.btn_mode); ph.addWidget(self.btn_copy); p_ly.addLayout(ph)
+        
+        self.preview_text = QTextEdit(); self.preview_text.setReadOnly(True)
+        p_ly.addWidget(self.preview_text)
+        self.splitter.addWidget(p_card)
+        self.splitter.setSizes([550, 450]); c_ly.addWidget(self.splitter)
+
+        # Status Bar
+        self.status_bar = QWidget(); self.status_bar.setFixedHeight(28); s_ly = QHBoxLayout(self.status_bar); s_ly.setContentsMargins(12, 0, 12, 0)
+        self.status_label = QLabel("Ready"); self.status_label.setStyleSheet("font-size: 11px;")
+        s_ly.addWidget(self.status_label); s_ly.addStretch()
+        self.main_layout.addWidget(self.status_bar)
+        self.setAcceptDrops(True)
+
+    def _create_nav_btn(self, icon_name, tooltip, cb):
+        b = QPushButton(); b.setFixedSize(48, 48); b.setToolTip(tooltip); b.clicked.connect(cb); b.setProperty("icon_name", icon_name); b.setObjectName("navBtn"); return b
+
+    def dragEnterEvent(self, e):
+        if e.mimeData().hasUrls(): e.accept()
+        else: e.ignore()
+
+    def dropEvent(self, e):
+        files = [u.toLocalFile() for u in e.mimeData().urls()]
+        if files and files[0].lower().endswith(".md"): self.import_md(files[0])
+
+    def _on_tab_bar_clicked(self, index):
+        if index >= 0 and self.api_tabs.tabText(index) == "+":
+            self.add_api_tab()
+
+    def _on_tab_current_changed(self, index):
+        if index >= 0 and self.api_tabs.tabText(index) == "+":
+            # Bounce back if '+' tab is selected via scrolling/deletion
+            self.api_tabs.setCurrentIndex(index - 1)
+        else:
+            self.update_preview()
 
     def add_api_tab(self):
-        editor = APIEditorWidget(self); self.api_editors.append(editor); self.api_tabs.addTab(editor, f"API {len(self.api_editors)}")
-        self.api_tabs.setCurrentWidget(editor); self.apply_styles(); self.update_preview(); return editor
+        editor = APIEditorWidget(self)
+        self.api_editors.append(editor)
+        
+        plus_idx = -1
+        for i in range(self.api_tabs.count()):
+            if self.api_tabs.tabText(i) == "+":
+                plus_idx = i; break
+        
+        if plus_idx != -1:
+            idx = self.api_tabs.insertTab(plus_idx, editor, f"API {len(self.api_editors)}")
+        else:
+            idx = self.api_tabs.addTab(editor, f"API {len(self.api_editors)}")
+            self.api_tabs.addTab(QWidget(), "+")
+            self.api_tabs.tabBar().setTabButton(self.api_tabs.count()-1, QTabBar.RightSide, None)
+            
+        self.api_tabs.setCurrentIndex(idx)
+        self.apply_styles(); self.update_preview()
+        return editor
 
-    def remove_api_tab(self):
-        idx = self.api_tabs.currentIndex()
-        if idx >= 0 and len(self.api_editors) > 1:
-            editor = self.api_tabs.widget(idx); self.api_editors.remove(editor); self.api_tabs.removeTab(idx); editor.deleteLater(); self.update_preview()
+    def remove_api_tab(self, index=-1):
+        if index == -1: index = self.api_tabs.currentIndex()
+        if index < 0 or self.api_tabs.tabText(index) == "+": return
+        
+        if len(self.api_editors) > 1:
+            editor = self.api_tabs.widget(index)
+            if editor in self.api_editors:
+                self.api_editors.remove(editor)
+            self.api_tabs.removeTab(index)
+            editor.deleteLater() # Ensure widget is actually destroyed
+            # currentChanged will trigger and bounce away from '+' if necessary
+        else:
+            self.status_label.setText("At least one API entry is required.")
 
-    def import_md(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Import Markdown", "", "Markdown Files (*.md)")
+    def import_md(self, path=None):
+        if not path:
+            path, _ = QFileDialog.getOpenFileName(self, "Import Markdown", "", "Markdown Files (*.md)")
         if not path: return
         with open(path, "r", encoding="utf-8") as f: content = f.read()
-        self.api_tabs.clear(); self.api_editors = []
+        
+        # Extract Document Title (H1)
+        h1_match = re.search(r'^#\s+(.+)', content, re.MULTILINE)
+        if h1_match:
+            self.doc_title_edit.setText(h1_match.group(1).strip())
+            
+        # Clear existing APIs (keeping '+' tab if present)
+        for i in range(self.api_tabs.count() - 1, -1, -1):
+            if self.api_tabs.tabText(i) != "+":
+                w = self.api_tabs.widget(i); self.api_tabs.removeTab(i); w.deleteLater()
+        self.api_editors = []
+        
         cat_map = []
         for cat_m in re.finditer(r'^##\s+(.+)', content, re.MULTILINE):
             cname = cat_m.group(1).strip()
@@ -490,7 +629,16 @@ class APIDocGeneratorWindow(NativeWindowMixin, QMainWindow):
         new_t = themes[(themes.index(theme_manager.current_theme_name) + 1) % 4]
         theme_manager.set_theme(new_t); config_manager.set_theme(new_t)
 
-    def _copy_to_clipboard(self): QApplication.clipboard().setText(self.preview_text.toPlainText())
+    def _toggle_preview_mode(self):
+        self.preview_rendered = not self.preview_rendered
+        self.btn_mode.setText("Show Source" if self.preview_rendered else "Show Rendered")
+        self.apply_styles()
+        self.update_preview()
+
+    def _copy_to_clipboard(self): 
+        content = getattr(self, "last_md", self.preview_text.toPlainText())
+        QApplication.clipboard().setText(content)
+        self.status_label.setText("Markdown copied to clipboard!")
 
     def _add_row(self, table, is_enum=False):
         r = table.rowCount(); table.insertRow(r); table.setItem(r, 0, QTableWidgetItem(""))
@@ -540,7 +688,18 @@ class APIDocGeneratorWindow(NativeWindowMixin, QMainWindow):
                 res += f"{sp}| " + " | ".join(str(v).ljust(widths[i]) for i, v in enumerate(r)) + " |\n"
             return res
 
-        md = "# New Channel Switch API Definition\n\n## API List\n"; grouped = {}
+        # Dynamic Type Completion Update
+        current_types = set(self.known_types)
+        for ed in self.api_editors:
+            for b in ed.struct_blocks:
+                if (n := b["name_edit"].text().strip()): current_types.add(n)
+            for b in ed.enum_blocks:
+                if (n := b["name_edit"].text().strip()): current_types.add(n)
+        if len(current_types) > self.type_model.rowCount():
+            self.type_model.setStringList(sorted(list(current_types)))
+
+        doc_title = self.doc_title_edit.text() or "API Definition"
+        md = f"# {doc_title}\n\n## API List\n"; grouped = {}
         for i, ed in enumerate(self.api_editors):
             n = ed.name_edit.text() or f"API_{i+1}"; c = ed.cat_combo.currentText(); self.api_tabs.setTabText(i, n[:15] + "..." if len(n)>15 else n)
             if c not in grouped: grouped[c] = []
@@ -582,7 +741,12 @@ class APIDocGeneratorWindow(NativeWindowMixin, QMainWindow):
                     md += f"    * {bn}\n    ```c\n{indent_block(enum_body)}\n    ```\n\n"
                 
                 if sc: md += f"* Source\n    * {sc}\n\n"
-        self.preview_text.setPlainText(md)
+        self.last_md = md
+        if self.preview_rendered:
+            self.preview_text.setMarkdown(md)
+        else:
+            self.preview_text.setPlainText(md)
+        self.status_label.setText(f"Preview updated | {len(self.api_editors)} API(s) active")
 
     def export_html(self):
         path, _ = QFileDialog.getSaveFileName(self, "Export HTML", "", "HTML Files (*.html)")
@@ -613,7 +777,11 @@ class APIDocGeneratorWindow(NativeWindowMixin, QMainWindow):
             if ed.source_edit.text(): ah += f"<h3>Source</h3><p>{ed.source_edit.text()}</p>"
             ah += "</div>"; mh += ah
         with open(path, "w", encoding="utf-8") as f: 
-            f.write(HTML_TEMPLATE.format(sidebar_links=sl, main_content=mh))
+            f.write(HTML_TEMPLATE.format(
+                doc_title=self.doc_title_edit.text() or "API Documentation",
+                sidebar_links=sl, 
+                main_content=mh
+            ))
 
     def apply_styles(self):
         bg, fg, acc, br, sc = [theme_manager.get_color(k) for k in ["bg_primary", "fg_primary", "accent", "border", "bg_secondary"]]
@@ -622,10 +790,15 @@ class APIDocGeneratorWindow(NativeWindowMixin, QMainWindow):
         ui_font = theme_manager.get_ui_font_base().family()
         mono_font = theme_manager.get_mono_font().family()
         
-        self.setStyleSheet(f"background-color: {bg}; color: {fg}; font-family: '{ui_font}';")
-        self.title_label.setStyleSheet(f"color: {fg}; font-family: '{ui_font}'; font-weight: bold;")
+        # Base Styles & Global Scrollbar Override
+        scroll_qss = f"QScrollBar:vertical {{ border: none; background: {sc}; width: 10px; margin: 0px; }} QScrollBar::handle:vertical {{ background: {br}; min-height: 20px; border-radius: 5px; }} QScrollBar::handle:vertical:hover {{ background: {acc}; }} QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0px; }} QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: none; }} QScrollBar:horizontal {{ border: none; background: {sc}; height: 10px; margin: 0px; }} QScrollBar::handle:horizontal {{ background: {br}; min-width: 20px; border-radius: 5px; }} QScrollBar::handle:horizontal:hover {{ background: {acc}; }} QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{ width: 0px; }} QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{ background: none; }}"
         
-        scroll_qss = f"QScrollBar:vertical{{border:none;background:transparent;width:10px;margin:0px;}}QScrollBar::handle:vertical{{background:{br};min-height:20px;border-radius:5px;}}QScrollBar::handle:vertical:hover{{background:{acc};}}QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{{height:0px;}}QScrollBar:horizontal{{border:none;background:transparent;height:10px;margin:0px;}}QScrollBar::handle:horizontal{{background:{br};min-width:20px;border-radius:5px;}}QScrollBar::handle:horizontal:hover{{background:{acc};}}QScrollBar::add-line:horizontal,QScrollBar::sub-line:horizontal{{width:0px;}}"
+        self.setStyleSheet(f"""
+            QWidget {{ background-color: {bg}; color: {fg}; font-family: '{ui_font}'; }}
+            QToolTip {{ background-color: {sc}; color: {fg}; border: 1px solid {br}; padding: 5px; border-radius: 3px; }}
+            {scroll_qss}
+        """)
+        self.title_label.setStyleSheet(f"color: {fg}; font-family: '{ui_font}'; font-weight: bold; background: transparent;")
         
         for b, n in [(self.btn_min, "min"), (self.btn_max, "max" if not self.isMaximized() else "restore"), (self.btn_close, "close")]:
             b.setIcon(icon_manager.load_icon(n, fg, 16)); b.setStyleSheet(f"QPushButton{{border:none;background:transparent;}}QPushButton:hover{{background:{'#e81123' if n=='close' else 'rgba(128,128,128,0.2)'};}}")
@@ -633,31 +806,55 @@ class APIDocGeneratorWindow(NativeWindowMixin, QMainWindow):
         iq = f"QLineEdit, QTextEdit, QTableWidget {{ background: {sc}; color: {fg}; border: 1px solid {br}; border-radius: 4px; padding: 5px; font-family: '{ui_font}'; }}"
         iq_mono = iq.replace(f"font-family: '{ui_font}'", f"font-family: '{mono_font}'")
         
-        iq += f"QHeaderView::section {{ background: {sc}; color: {fg}; border: 1px solid {br}; padding: 4px; }}"
-        iq += f"QTabWidget::pane {{ border: 1px solid {br}; }} QTabBar::tab {{ background: {bg}; color: {fg}; padding: 8px 15px; border: 1px solid {br}; }} QTabBar::tab:selected {{ background: {sc}; border-bottom: 2px solid {acc}; }}"
-        iq += scroll_qss
-        
-        self.preview_text.setStyleSheet(iq_mono + scroll_qss)
+        iq += "QTabWidget::pane { border: 1px solid " + br + "; } "
+        iq += "QTabBar::tab { background: " + bg + "; color: " + fg + "; padding: 8px 15px; border: 1px solid " + br + "; min-width: 80px; } "
+        iq += "QTabBar::tab:selected { background: " + sc + "; border-bottom: 2px solid " + acc + "; } "
+        iq += "QTabBar::close-button { image: " + icon_manager.get_icon_css_url("close", fg, 12) + "; subcontrol-position: right; margin-right: 5px; } "
+        iq += "QTabBar::close-button:hover { background: rgba(232, 17, 35, 0.8); border-radius: 2px; } "
+
+        self.preview_text.setStyleSheet(iq)
+
         self.api_tabs.setStyleSheet(iq)
+        self.rail.setStyleSheet(f"background: {sc}; border-right: 1px solid {br};")
+        self.status_bar.setStyleSheet(f"background: {sc}; border-top: 1px solid {br}; color: {fg};")
+        
+        nav_qss = f"QPushButton {{ border: none; border-radius: 8px; background: transparent; }} QPushButton:hover {{ background: {acc}; }}"
+        for b in [self.btn_import, self.btn_export, self.btn_theme]:
+            b.setStyleSheet(nav_qss)
+            b.setIcon(icon_manager.load_icon(b.property("icon_name"), fg, 22))
         
         bq = f"QPushButton {{ background: {acc}; color: {theme_manager.get_color('fg_on_accent')}; border-radius: 6px; font-weight: bold; border: none; padding: 5px 15px; font-family: '{ui_font}'; }} QPushButton:hover {{ background: {fg}; color: {bg}; }}"
-        for b in [self.btn_add_api, self.btn_rem_api, self.btn_import, self.btn_export, self.btn_theme, self.btn_copy]: b.setStyleSheet(bq)
+        for b in [self.btn_copy, self.btn_mode]: b.setStyleSheet(bq)
         
+        # 6. Editor Specific Styles
+        self.doc_title_edit.setStyleSheet(iq)
         self.splitter.setStyleSheet(f"QSplitter::handle {{ background: {br}; }}")
         for ed in self.api_editors:
-            # General UI fields
-            for w in [ed.name_edit, ed.desc_edit, ed.source_edit, ed.sub_tabs, ed.param_table, ed.s_scroll, ed.e_scroll]: 
+            for w in [ed.name_edit, ed.desc_edit, ed.source_edit, ed.scroll, ed.param_table, ed.s_container, ed.e_container]: 
                 w.setStyleSheet(iq)
-            
-            # Code/Alignment critical fields
             ed.proto_edit.setStyleSheet(iq_mono)
             
-            for b in [ed.btn_add_p, ed.btn_rem_p, ed.btn_new_s, ed.btn_new_e]: b.setStyleSheet(bq)
+            # Icons for API level buttons
+            ic_fg = theme_manager.get_color("fg_on_accent")
+            ed.btn_add_p.setIcon(icon_manager.load_icon("plus", ic_fg, 16))
+            ed.btn_rem_p.setIcon(icon_manager.load_icon("trash", ic_fg, 16))
+            ed.btn_new_s.setIcon(icon_manager.load_icon("plus", ic_fg, 16))
+            ed.btn_new_e.setIcon(icon_manager.load_icon("plus", ic_fg, 16))
+            ed.btn_parse.setIcon(icon_manager.load_icon("filter", ic_fg, 16))
+            
+            for b in [ed.btn_add_p, ed.btn_rem_p, ed.btn_new_s, ed.btn_new_e, ed.btn_parse]: b.setStyleSheet(bq)
             
             for blk in ed.struct_blocks + ed.enum_blocks:
+                blk["widget"].setStyleSheet(f".QFrame {{ background: {bg}; border: 1px solid {br}; border-radius: 6px; padding: 5px; }}")
                 blk["name_edit"].setStyleSheet(iq)
-                blk["table"].setStyleSheet(iq_mono) # Tables for members/types/values use mono
+                blk["table"].setStyleSheet(iq_mono)
+                # Icons for block level buttons
+                blk["btns"][0].setIcon(icon_manager.load_icon("plus", ic_fg, 14)) # Add Member/Item
+                blk["btns"][1].setIcon(icon_manager.load_icon("trash", ic_fg, 14)) # Remove Selected
+                # Close button already has icon set in add_block, but we can refresh color
+                blk["btns"][2].setIcon(icon_manager.load_icon("close", "#FFFFFF", 14)) 
                 for b in blk["btns"]: b.setStyleSheet(bq)
+
 
 if __name__ == "__main__":
     app = QApplication(sys.argv); t = QTimer(); t.start(500); t.timeout.connect(lambda: None); w = APIDocGeneratorWindow(); w.show()
