@@ -20,7 +20,15 @@ if not "%~1"=="" (
     )
 )
 
-echo Target App Name: !APP_NAME!
+:: 4. Extract version from main.py
+set "APP_VERSION="
+for /f "tokens=2 delims== " %%a in ('findstr /B /C:"VERSION =" main.py') do (
+    set "VERSION_RAW=%%a"
+    set "VERSION_RAW=!VERSION_RAW:"=!"
+    set "APP_VERSION=_v!VERSION_RAW!"
+)
+
+echo Target App Name: !APP_NAME!!APP_VERSION!
 echo.
 
 echo [1/4] Installing dependencies...
@@ -34,7 +42,7 @@ echo [3/4] Running PyInstaller...
 :: Optimization: Excluding modules we definitely don't use to save space.
 pyinstaller --noconsole --onefile ^
     --add-data "assets;assets" ^
-    --name "!APP_NAME!" ^
+    --name "!APP_NAME!!APP_VERSION!" ^
     --clean ^
     --exclude-module "PySide6.QtBluetooth" ^
     --exclude-module "PySide6.QtMultimedia" ^
@@ -55,6 +63,6 @@ pyinstaller --noconsole --onefile ^
 
 echo.
 echo [4/4] Build complete! 
-echo Check the 'dist/!APP_NAME!.exe' file.
+echo Check the 'dist/!APP_NAME!!APP_VERSION!.exe' file.
 echo ==========================================
 pause

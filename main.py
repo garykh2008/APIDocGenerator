@@ -20,6 +20,8 @@ from core.config_manager import config_manager
 
 # --- Constants & Templates ---
 
+VERSION = "1.0"
+
 # Reliable CDN-based strategy with simple local overrides
 HTML_TEMPLATE = """<!DOCTYPE html>
 <html lang='en' style='scroll-behavior: smooth;'>
@@ -582,7 +584,7 @@ class PreviewWindow(NativeWindowMixin, QMainWindow):
     def __init__(self, parent=None):
         super().__init__()
         self.main_win = parent
-        self.setWindowTitle("Markdown Preview - API Doc Generator")
+        self.setWindowTitle(f"Markdown Preview v{VERSION} - API Doc Generator")
         self.resize(800, 800)
         self.setup_native_window(title_bar_height=45)
         self._init_ui()
@@ -595,7 +597,7 @@ class PreviewWindow(NativeWindowMixin, QMainWindow):
         
         # Header for Floating Window
         hh = QHBoxLayout()
-        self.title_label = QLabel("Markdown Preview")
+        self.title_label = QLabel(f"Markdown Preview v{VERSION}")
         self.title_label.setStyleSheet("font-weight: bold;")
         hh.addWidget(self.title_label); hh.addStretch()
         
@@ -612,7 +614,7 @@ class PreviewWindow(NativeWindowMixin, QMainWindow):
         # Title bar buttons for floating window
         self.title_bar = QWidget(); self.title_bar.setFixedHeight(45); t_ly = QHBoxLayout(self.title_bar)
         t_ly.setContentsMargins(15, 0, 0, 0)
-        self.win_title = QLabel("Preview Window"); t_ly.addWidget(self.win_title); t_ly.addStretch()
+        self.win_title = QLabel(f"Preview Window v{VERSION}"); t_ly.addWidget(self.win_title); t_ly.addStretch()
         self.btn_min = self._create_win_btn("min", self.showMinimized)
         self.btn_max = self._create_win_btn("max", self._toggle_maximize)
         self.btn_close = self._create_win_btn("close", self.close, True)
@@ -670,7 +672,7 @@ class APIDocGeneratorWindow(NativeWindowMixin, QMainWindow):
     def __init__(self):
         super().__init__()
         self.preview_rendered = False
-        self.setWindowTitle("API Document Generator")
+        self.setWindowTitle(f"API Document Generator v{VERSION}")
         self.resize(1000, 950)
         self.setup_native_window(title_bar_height=45)
         self.known_types = self._load_known_types(); self.type_model = QStringListModel(self.known_types); self.api_editors = []
@@ -691,7 +693,7 @@ class APIDocGeneratorWindow(NativeWindowMixin, QMainWindow):
         self.setCentralWidget(self.central); self.main_layout = QVBoxLayout(self.central); self.main_layout.setContentsMargins(0, 0, 0, 0); self.main_layout.setSpacing(0)
         
         self.title_bar = QWidget(); self.title_bar.setFixedHeight(45); t_ly = QHBoxLayout(self.title_bar); t_ly.setContentsMargins(15, 0, 0, 0)
-        self.title_label = QLabel("API Document Generator"); self.title_label.setStyleSheet("font-weight: bold;")
+        self.title_label = QLabel(f"API Document Generator v{VERSION}"); self.title_label.setStyleSheet("font-weight: bold;")
         t_ly.addWidget(self.title_label); t_ly.addStretch()
         self.btn_min = self._create_win_btn("min", self.showMinimized); self.btn_max = self._create_win_btn("max", self._toggle_maximize); self.btn_close = self._create_win_btn("close", self.close, True)
         t_ly.addWidget(self.btn_min); t_ly.addWidget(self.btn_max); t_ly.addWidget(self.btn_close); self.main_layout.addWidget(self.title_bar)
