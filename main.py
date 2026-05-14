@@ -582,7 +582,7 @@ class APIDocGeneratorWindow(NativeWindowMixin, QMainWindow):
         super().__init__()
         self.preview_rendered = False
         self.setWindowTitle("API Document Generator")
-        self.resize(1100, 950)
+        self.resize(1300, 950)
         self.setup_native_window(title_bar_height=45)
         self.known_types = self._load_known_types(); self.type_model = QStringListModel(self.known_types); self.api_editors = []
         self._init_ui()
@@ -651,7 +651,7 @@ class APIDocGeneratorWindow(NativeWindowMixin, QMainWindow):
         self.preview_text = QTextEdit(); self.preview_text.setReadOnly(True)
         p_ly.addWidget(self.preview_text)
         self.splitter.addWidget(p_card)
-        self.splitter.setSizes([550, 450]); c_ly.addWidget(self.splitter)
+        self.splitter.setSizes([400, 800]); c_ly.addWidget(self.splitter)
 
         # Status Bar
         self.status_bar = QWidget(); self.status_bar.setFixedHeight(28); s_ly = QHBoxLayout(self.status_bar); s_ly.setContentsMargins(12, 0, 12, 0)
@@ -696,6 +696,7 @@ class APIDocGeneratorWindow(NativeWindowMixin, QMainWindow):
         else:
             idx = self.api_tabs.addTab(editor, f"API {len(self.api_editors)}")
             self.api_tabs.addTab(QWidget(), "+")
+            self.api_tabs.setTabToolTip(self.api_tabs.count()-1, "Add New API Entry")
             self.api_tabs.tabBar().setTabButton(self.api_tabs.count()-1, QTabBar.RightSide, None)
             
         self.api_tabs.setCurrentIndex(idx)
@@ -876,7 +877,9 @@ class APIDocGeneratorWindow(NativeWindowMixin, QMainWindow):
         doc_title = self.doc_title_edit.text() or "API Definition"
         md = f"# {doc_title}\n\n## API List\n"; grouped = {}
         for i, ed in enumerate(self.api_editors):
-            n = ed.name_edit.text() or f"API_{i+1}"; c = ed.cat_combo.currentText(); self.api_tabs.setTabText(i, n[:15] + "..." if len(n)>15 else n)
+            n = ed.name_edit.text() or f"API_{i+1}"; c = ed.cat_combo.currentText()
+            self.api_tabs.setTabText(i, n[:15] + "..." if len(n)>15 else n)
+            self.api_tabs.setTabToolTip(i, n)
             if c not in grouped: grouped[c] = []
             grouped[c].append((i+1, n))
         
@@ -1010,12 +1013,22 @@ class APIDocGeneratorWindow(NativeWindowMixin, QMainWindow):
         """
         
         iq += "QTabWidget::pane { border: 1px solid " + br + "; } "
-        iq += "QTabBar::tab { background: " + bg + "; color: " + fg + "; padding: 8px 15px; border: 1px solid " + br + "; min-width: 80px; } "
+        iq += "QTabBar::tab { background: " + bg + "; color: " + fg + "; padding: 8px 15px; border: 1px solid " + br + "; border-top-left-radius: 6px; border-top-right-radius: 6px; min-width: 80px; } "
+        iq += "QTabBar::tab:last { min-width: 30px; padding: 8px 5px; } "
         iq += "QTabBar::tab:selected { background: " + sc + "; border-bottom: 2px solid " + acc + "; } "
         iq += "QTabBar::close-button { image: " + icon_manager.get_icon_css_url("close", fg, 12) + "; subcontrol-position: right; margin-right: 5px; } "
         iq += "QTabBar::close-button:hover { background: rgba(232, 17, 35, 0.8); border-radius: 2px; } "
+        iq += f"QTabBar::tear {{ width: 0px; border: none; }} "
+        iq += f"QTabBar QToolButton {{ background: {sc}; border: none; border-left: 1px solid {br}; width: 25px; }} "
+        iq += f"QTabBar QToolButton:hover {{ background: {acc}; }} "
+        iq += f"QTabBar QToolButton:disabled {{ background: {bg}; opacity: 0.5; }} "
+        # Ensure scroll buttons use themed arrows if possible, or just theme the background
+        iq += "QTabBar { qproperty-drawBase: 0; } "
 
-        self.preview_text.setStyleSheet(iq)
+        if self.preview_rendered:
+            self.preview_text.setStyleSheet(iq)
+        else:
+            self.preview_text.setStyleSheet(iq_mono)
 
         self.api_tabs.setStyleSheet(iq)
         self.rail.setStyleSheet(f"background: {sc}; border-right: 1px solid {br};")
