@@ -868,10 +868,10 @@ class APIDocGeneratorWindow(NativeWindowMixin, QMainWindow):
                 return '\n'.join(l[min_indent:] if len(l) >= min_indent else l.lstrip() for l in content_lines).strip()
 
             editor.proto_edit.setPlainText(re.sub(r'^```c\s*\n|```\s*$', '', extract_block("Prototype"), flags=re.MULTILINE).strip())
-            desc_text = extract_block("Desc"); bullets = re.findall(r'^\s*\*\s+(.+)', desc_text, re.MULTILINE)
+            desc_text = extract_block("Desc"); bullets = re.findall(r'^[ \t]*\*[ \t]+(.*)', desc_text, re.MULTILINE)
             editor.desc_edit.setText("; ".join([b.strip() for b in bullets]) if bullets else desc_text.strip())
             p_raw = extract_block("Parameters")
-            for pl in re.findall(r'^\s*\*\s+`(.+?)`\s+-\s+(.+)', p_raw, re.MULTILINE):
+            for pl in re.findall(r'^[ \t]*\*[ \t]+`(.+?)`[ \t]*-[ \t]*(.*)', p_raw, re.MULTILINE):
                 r = editor.param_table.rowCount(); editor.param_table.add_row(r, silent=True)
                 editor.param_table.item(r, 0).setText(pl[0].strip())
                 editor.param_table.item(r, 1).setText(pl[1].strip())
