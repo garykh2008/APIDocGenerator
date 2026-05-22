@@ -728,6 +728,8 @@ class APIDocGeneratorWindow(NativeWindowMixin, QMainWindow):
 
         # Body with Splitter
         self.api_tabs = QTabWidget()
+        self.api_tabs.setMovable(True)
+        self.api_tabs.tabBar().tabMoved.connect(self._on_tab_moved)
         self.api_tabs.setTabsClosable(True)
         self.api_tabs.tabCloseRequested.connect(self.remove_api_tab)
         self.api_tabs.tabBar().tabBarClicked.connect(self._on_tab_bar_clicked)
@@ -777,6 +779,40 @@ class APIDocGeneratorWindow(NativeWindowMixin, QMainWindow):
             self.api_tabs.setCurrentIndex(index - 1)
         else:
             self.update_preview()
+
+    def _on_tab_moved(self, from_idx, to_idx):
+        # Update the api_editors list order
+        # Since we have a '+' tab at the end, we need to be careful
+        plus_idx = -1
+        for i in range(self.api_tabs.count()):
+            if self.api_tabs.tabText(i) == "+":
+                plus_idx = i; break
+        
+        # If '+' tab was moved, or something moved to/past '+', we might need to fix it
+        # But setMovable(True) allows moving any tab. 
+        # For simplicity, we just rebuild the api_editors list from the current tab widgets
+        new_editors = []
+        for i in range(self.api_tabs.count()):
+            w = self.api_tabs.widget(i)
+            if isinstance(w, APIEditorWidget):
+                new_editors.append(w)
+        self.api_editors = new_editors
+        
+        # If the '+' tab is not at the end, move it back
+        if plus_idx != -1 and plus_idx != self.api_tabs.count() - 1:
+            # Find it again to be sure
+            for i in range(self.api_tabs.count()):
+                if self.api_tabs.tabText(i) == "+":
+                    w_plus = self.api_tabs.widget(i)
+                    self.api_tabs.tabBar().blockSignals(True)
+                    self.api_tabs.removeTab(i)
+                    self.api_tabs.addTab(w_plus, "+")
+                    self.api_tabs.setTabToolTip(self.api_tabs.count()-1, "Add New API Entry")
+                    self.api_tabs.tabBar().setTabButton(self.api_tabs.count()-1, QTabBar.RightSide, None)
+                    self.api_tabs.tabBar().blockSignals(False)
+                    break
+
+        self.update_preview()
 
     def add_api_tab(self):
         editor = APIEditorWidget(self)
