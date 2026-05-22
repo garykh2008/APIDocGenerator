@@ -20,7 +20,7 @@ from core.config_manager import config_manager
 
 # --- Constants & Templates ---
 
-VERSION = "1.0"
+VERSION = "1.1"
 
 # Reliable CDN-based strategy with simple local overrides
 HTML_TEMPLATE = """<!DOCTYPE html>

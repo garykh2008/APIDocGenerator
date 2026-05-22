@@ -1,4 +1,4 @@
-# APIDocGenerator v1.0
+# APIDocGenerator v1.1
 
 A modern, high-performance API documentation management and generation tool built with PySide6. Designed specifically for Windows 11, it offers a fluid native visual experience and powerful Markdown editing capabilities.
 
@@ -9,14 +9,14 @@ APIDocGenerator is designed to simplify the workflow of writing and maintaining 
 ## ✨ Key Features
 
 *   **Modern Windows 11 Visuals**: Full support for Mica effects, native rounded corners, and Aero Snap layouts, blending perfectly with the system aesthetics.
-*   **Tabbed API Management**: A browser-like tab interface that allows editing multiple API entries simultaneously with quick add/remove support.
+*   **Tabbed API Management**: A browser-like tab interface that allows editing multiple API entries simultaneously. **Support for drag-and-drop reordering** ensures your documentation structure is exactly how you want it.
 *   **Hybrid Preview System**: 
     *   **Integrated Mode**: Real-time rendered Markdown preview fixed within the main sidebar.
     *   **Floating Mode**: Pop out the preview into a dedicated, separate window for multi-monitor workflows.
 *   **Smart Prototype Parser**: Automatically extracts parameter names from C function signatures, saving time on manual entry.
 *   **Structured Editor**: Specialized UI for parameters, Structures, and Enums with smart auto-completion support.
 *   **Robust Import & Export**:
-    *   **Powerful Import Engine**: Parse existing Markdown API documents back into the structured editor.
+    *   **Powerful Import Engine**: Parse existing Markdown API documents back into the structured editor. Now with **enhanced robustness** for handling empty parameter descriptions and complex formatting.
     *   **High-Quality Export**: Export to static HTML pages featuring syntax highlighting, sidebar navigation, and search.
 *   **Dynamic Theming**: Multiple built-in professional themes (Nord, Cyber, Ocean, Dracula) with instant global color and font switching.
 
@@ -47,9 +47,10 @@ python main.py
 
 1.  **Add API**: Click the `+` button at the end of the tab bar.
 2.  **Fill Details**: Enter the API name, category, C prototype, and description.
-3.  **Preview & Refine**: Toggle between "Rendered" or "Source" in the preview panel to ensure formatting is correct.
-4.  **Export Results**: Click the Export button in the navigation rail to save as HTML or copy the Markdown source.
-5.  **Import Existing**: Drag and drop a `.md` file into the window or use the Import button to load existing docs.
+3.  **Reorder**: Simply **drag and drop** tabs to rearrange your API sequence.
+4.  **Preview & Refine**: Toggle between "Rendered" or "Source" in the preview panel to ensure formatting is correct.
+5.  **Export Results**: Click the Export button in the navigation rail to save as HTML or copy the Markdown source.
+6.  **Import Existing**: Drag and drop a `.md` file into the window or use the Import button to load existing docs.
 
 ---
 
