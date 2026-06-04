@@ -49,7 +49,7 @@ class APIDocGeneratorWindow(NativeWindowMixin, QMainWindow):
         self.rail = QFrame(); self.rail.setFixedWidth(65); r_ly = QVBoxLayout(self.rail); r_ly.setContentsMargins(8, 15, 8, 15); r_ly.setSpacing(15); r_ly.setAlignment(Qt.AlignTop)
 
         self.btn_import = self._create_nav_btn("import", "Import Markdown", self.import_md)
-        self.btn_export = self._create_nav_btn("export", "Export HTML", self.export_html)
+        self.btn_export = self._create_nav_btn("export", "Export HTML & MD", self.export_html)
         self.btn_preview = self._create_nav_btn("play", "Toggle Preview Dock", self._toggle_preview_visibility)
         self.btn_theme = self._create_nav_btn("settings", "Switch Theme", self._toggle_theme)
 
@@ -447,8 +447,12 @@ class APIDocGeneratorWindow(NativeWindowMixin, QMainWindow):
         self.status_label.setText(f"Preview updated | {len(self.api_editors)} API(s) active")
 
     def export_html(self):
-        path, _ = QFileDialog.getSaveFileName(self, "Export HTML", "", "HTML Files (*.html)")
+        path, _ = QFileDialog.getSaveFileName(self, "Export Documentation", "", "HTML Files (*.html)")
         if not path: return
+
+        # Make sure the preview represents the current state
+        self.update_preview()
+
         mh, sl = "", ""
         for i, ed in enumerate(self.api_editors):
             n = ed.name_edit.text() or f"API {i+1}"; sl += f"<a href='#api{i}' title='{n}'>{i+1}. {n}</a>"
@@ -480,6 +484,16 @@ class APIDocGeneratorWindow(NativeWindowMixin, QMainWindow):
                 sidebar_links=sl,
                 main_content=mh
             ))
+
+        md_path = path
+        if md_path.lower().endswith('.html'):
+            md_path = md_path[:-5] + '.md'
+        else:
+            md_path += '.md'
+
+        md_content = self.last_md
+        with open(md_path, "w", encoding="utf-8") as f:
+            f.write(md_content)
 
     def apply_styles(self):
         bg, fg, acc, br, sc = [theme_manager.get_color(k) for k in ["bg_primary", "fg_primary", "accent", "border", "bg_secondary"]]
