@@ -47,8 +47,13 @@ class MARGINS(Structure):
     _fields_ = [("cxLeftWidth", c_int), ("cxRightWidth", c_int),
                 ("cyTopHeight", c_int), ("cyBottomHeight", c_int)]
 
-dwmapi = ctypes.windll.dwmapi
-user32 = ctypes.windll.user32
+try:
+    dwmapi = ctypes.windll.dwmapi
+    user32 = ctypes.windll.user32
+except AttributeError:
+    # Not on Windows
+    dwmapi = None
+    user32 = None
 
 def is_win11():
     try: return sys.getwindowsversion().build >= 22000
@@ -67,6 +72,10 @@ class NativeWindowMixin:
         
         self.setWindowFlags(self.windowFlags() & ~Qt.FramelessWindowHint | Qt.Window)
         self.winId() 
+
+        if not user32 or not dwmapi:
+            return
+
         hwnd = HWND(int(self.winId()))
         
         style = user32.GetWindowLongW(hwnd, GWL_STYLE)
