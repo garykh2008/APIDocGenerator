@@ -4,6 +4,7 @@ from PySide6.QtWidgets import (
     QLineEdit, QComboBox, QTextEdit, QHeaderView, QTableWidgetItem,
     QScrollArea, QFrame
 )
+from ui.windows.paste_dialog import PasteCodeDialog
 from PySide6.QtCore import QTimer
 from ui.utils.icon_manager import icon_manager
 from ui.widgets.modern_table import ModernTableWidget
@@ -149,6 +150,8 @@ class APIEditorWidget(QWidget):
         header = QHBoxLayout(); ne = QLineEdit(); ne.setPlaceholderText("struct name")
         ne.textChanged.connect(self.main_win.update_preview)
         header.addWidget(QLabel("Struct Name:")); header.addWidget(ne)
+        bp = QPushButton("Paste C Code"); bp.setFixedHeight(24)
+        header.addWidget(bp)
         bd = QPushButton(); bd.setFixedSize(30, 30); bd.setIcon(icon_manager.load_icon("close", "#e81123", 14))
         bd.clicked.connect(lambda: self.remove_struct_block(block)); header.addWidget(bd); ly.addLayout(header)
 
@@ -161,7 +164,10 @@ class APIEditorWidget(QWidget):
         bs.addWidget(ab); bs.addWidget(rb); bs.addStretch(); ly.addLayout(bs)
 
         self.s_list_layout.addWidget(block)
-        block_data = {"widget": block, "name_edit": ne, "table": tb, "btns": [ab, rb, bd]}
+        block_data = {"widget": block, "name_edit": ne, "table": tb, "btns": [ab, rb, bp, bd]}
+
+        bp.clicked.connect(lambda checked=False, b=block_data: self.parse_pasted_struct(b))
+
         self.struct_blocks.append(block_data); self.main_win.apply_styles(); self.main_win.update_preview()
         return block_data
 
@@ -175,6 +181,8 @@ class APIEditorWidget(QWidget):
         header = QHBoxLayout(); ne = QLineEdit(); ne.setPlaceholderText("enum name")
         ne.textChanged.connect(self.main_win.update_preview)
         header.addWidget(QLabel("Enum Name:")); header.addWidget(ne)
+        bp = QPushButton("Paste C Code"); bp.setFixedHeight(24)
+        header.addWidget(bp)
         bd = QPushButton(); bd.setFixedSize(30, 30); bd.setIcon(icon_manager.load_icon("close", "#e81123", 14))
         bd.clicked.connect(lambda: self.remove_enum_block(block)); header.addWidget(bd); ly.addLayout(header)
 
@@ -187,7 +195,10 @@ class APIEditorWidget(QWidget):
         bs.addWidget(ab); bs.addWidget(rb); bs.addStretch(); ly.addLayout(bs)
 
         self.e_list_layout.addWidget(block)
-        block_data = {"widget": block, "name_edit": ne, "table": tb, "btns": [ab, rb, bd]}
+        block_data = {"widget": block, "name_edit": ne, "table": tb, "btns": [ab, rb, bp, bd]}
+
+        bp.clicked.connect(lambda checked=False, b=block_data: self.parse_pasted_enum(b))
+
         self.enum_blocks.append(block_data); self.main_win.apply_styles(); self.main_win.update_preview()
         return block_data
 
@@ -195,3 +206,87 @@ class APIEditorWidget(QWidget):
         for b in self.enum_blocks[:]:
             if b["widget"] == widget: self.enum_blocks.remove(b); widget.deleteLater(); break
         QTimer.singleShot(100, self.main_win.update_preview)
+
+    def parse_pasted_struct(self, block_data):
+        dialog = PasteCodeDialog(self, title="Paste C Struct Code")
+        if dialog.exec():
+            code = dialog.get_text()
+            if not code.strip(): return
+
+            # Simple heuristic regex to match struct members: type name; or type name /* desc */ or type name // desc
+            lines = code.split('\n')
+            for line in lines:
+                line = line.strip()
+                if not line or line.startswith('{') or line.startswith('}') or line.startswith('struct'):
+                    continue
+
+                d_raw = ""
+                if '//' in line:
+                    parts = line.split('//', 1)
+                    line = parts[0].strip()
+                    d_raw = parts[1].strip()
+                elif '/*' in line:
+                    parts = line.split('/*', 1)
+                    line = parts[0].strip()
+                    d_raw = parts[1].split('*/')[0].strip() if '*/' in parts[1] else parts[1].strip()
+
+                # type can have multiple words e.g. unsigned int, and can contain pointers e.g. char *
+                # match non-greedy for type, then the identifier (which can have pointers attached to it or array brackets)
+                match = re.match(r'^(.*?)\s+([*]*[a-zA-Z0-9_\[\]]+)\s*;?$', line)
+                if match:
+                    t = match.group(1).strip()
+                    n = match.group(2).strip()
+
+                    # Normalize pointer attached to name instead of type
+                    if n.startswith('*'):
+                        t += ' *'
+                        n = n.lstrip('*').strip()
+
+                    tb = block_data["table"]
+                    r = tb.rowCount()
+                    tb.add_row(r, silent=True)
+                    if tb.item(r, 0): tb.item(r, 0).setText(n)
+
+                    w = tb.cellWidget(r, 1)
+                    if isinstance(w, QLineEdit): w.setText(t)
+
+                    if tb.item(r, 2): tb.item(r, 2).setText(d_raw)
+            self.main_win.update_preview()
+
+    def parse_pasted_enum(self, block_data):
+        dialog = PasteCodeDialog(self, title="Paste C Enum Code")
+        if dialog.exec():
+            code = dialog.get_text()
+            if not code.strip(): return
+
+            # Match enum members: name = value, or name,
+            lines = code.split('\n')
+            for line in lines:
+                line = line.strip()
+                if not line or line.startswith('{') or line.startswith('}') or line.startswith('enum'):
+                    continue
+
+                if '//' in line: line = line.split('//')[0].strip()
+                if '/*' in line: line = line.split('/*')[0].strip()
+
+                # Strip trailing comma
+                line = line.rstrip(',').strip()
+                if not line: continue
+
+                # Check if it has a value assignment
+                if '=' in line:
+                    parts = line.split('=', 1)
+                    n = parts[0].strip()
+                    v = parts[1].strip()
+                else:
+                    n = line.strip()
+                    v = ""
+
+                if n:
+                    tb = block_data["table"]
+                    r = tb.rowCount()
+                    tb.add_row(r, silent=True)
+                    if tb.item(r, 0): tb.item(r, 0).setText(n)
+                    if v and tb.item(r, 1):
+                        tb.item(r, 1).setText(v)
+            self.main_win.update_preview()
