@@ -455,7 +455,10 @@ class APIDocGeneratorWindow(NativeWindowMixin, QMainWindow):
 
         mh, sl = "", ""
         for i, ed in enumerate(self.api_editors):
-            n = ed.name_edit.text() or f"API {i+1}"; sl += f"<a href='#api{i}' title='{n}'>{i+1}. {n}</a>"
+            n = ed.name_edit.text() or f"API {i+1}"
+            cat_val = html.escape(ed.cat_combo.currentText() or "")
+            src_val = html.escape(ed.source_edit.text() or "")
+            sl += f"<a href='#api{i}' title='{n}' data-category='{cat_val}' data-source='{src_val}'>{i+1}. {n}</a>"
             ah = f"<div class='api-sec' id='api{i}'><h2>{i+1}. {n}</h2><span class='tag'>{ed.cat_combo.currentText()}</span>"
             proto = html.escape(ed.proto_edit.toPlainText())
             ah += f"<h3>Prototype</h3><div class='code-block'><pre><code class='language-c'>{proto}</code></pre></div><h3>Description</h3>"

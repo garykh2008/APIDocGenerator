@@ -19,6 +19,8 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 
         #searchInput {{ background: #334155; border: 1px solid #475569; border-radius: 6px; color: white; padding: 10px 12px; margin: 0 20px 20px 20px; outline: none; transition: border-color 0.2s; }}
         #searchInput:focus {{ border-color: #3182ce; }}
+        .filter-select {{ background: #334155; border: 1px solid #475569; border-radius: 6px; color: white; padding: 10px 12px; margin: 0 20px 20px 20px; outline: none; transition: border-color 0.2s; appearance: none; -webkit-appearance: none; -moz-appearance: none; }}
+        .filter-select:focus {{ border-color: #3182ce; }}
 
         #sidebar-links {{ flex: 1; overflow-y: auto; padding: 0 15px; }}
         #sidebar a {{ display: block; color: #94a3b8; text-decoration: none; padding: 8px 12px; border-radius: 6px; margin-bottom: 5px; transition: color 0.2s, background 0.2s; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
@@ -69,6 +71,12 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     <div id='sidebar'>
         <h3>API List</h3>
         <input type="text" id="searchInput" placeholder="Search API...">
+        <select id="categoryFilter" class="filter-select">
+            <option value="">All Categories</option>
+        </select>
+        <select id="sourceFilter" class="filter-select">
+            <option value="">All Sources</option>
+        </select>
         <div id="sidebar-links">
             {sidebar_links}
         </div>
@@ -119,16 +127,59 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             content.style.marginLeft = newWidth + 'px';
         }}
 
-        // Search Filtering
+        // Filtering
         const searchInput = document.getElementById('searchInput');
+        const categoryFilter = document.getElementById('categoryFilter');
+        const sourceFilter = document.getElementById('sourceFilter');
         const links = document.querySelectorAll('#sidebar-links a');
-        searchInput.addEventListener('input', (e) => {{
-            const val = e.target.value.toLowerCase();
+
+        // Populate dropdowns based on available links
+        const categories = new Set();
+        const sources = new Set();
+        links.forEach(link => {{
+            if (link.dataset.category) categories.add(link.dataset.category);
+            if (link.dataset.source) sources.add(link.dataset.source);
+        }});
+
+        categories.forEach(cat => {{
+            const opt = document.createElement('option');
+            opt.value = cat;
+            opt.textContent = cat;
+            categoryFilter.appendChild(opt);
+        }});
+
+        sources.forEach(src => {{
+            const opt = document.createElement('option');
+            opt.value = src;
+            opt.textContent = src;
+            sourceFilter.appendChild(opt);
+        }});
+
+        function applyFilters() {{
+            const searchVal = searchInput.value.toLowerCase();
+            const catVal = categoryFilter.value;
+            const srcVal = sourceFilter.value;
+
             links.forEach(link => {{
                 const text = link.textContent.toLowerCase();
-                link.style.display = text.includes(val) ? 'block' : 'none';
+                const linkCat = link.dataset.category || "";
+                const linkSrc = link.dataset.source || "";
+
+                const matchesSearch = text.includes(searchVal);
+                const matchesCat = (catVal === "") || (linkCat === catVal);
+                const matchesSrc = (srcVal === "") || (linkSrc === srcVal);
+
+                if (matchesSearch && matchesCat && matchesSrc) {{
+                    link.style.display = 'block';
+                }} else {{
+                    link.style.display = 'none';
+                }}
             }});
-        }});
+        }}
+
+        searchInput.addEventListener('input', applyFilters);
+        categoryFilter.addEventListener('change', applyFilters);
+        sourceFilter.addEventListener('change', applyFilters);
 
         // Copy Code Buttons
         document.querySelectorAll('.code-block').forEach(block => {{
