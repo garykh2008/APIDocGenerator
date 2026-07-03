@@ -3,7 +3,7 @@ from ui.utils.native_window import NativeWindowMixin
 from ui.utils.icon_manager import icon_manager
 from ui.styles.theme_manager import theme_manager
 
-VERSION = "1.1"
+VERSION = "1.2"
 
 class PreviewWindow(NativeWindowMixin, QMainWindow):
     """A separate window for Markdown preview."""

@@ -1,4 +1,4 @@
-# APIDocGenerator v1.1
+# APIDocGenerator v1.2
 
 A modern, high-performance API documentation management and generation tool built with PySide6. Designed specifically for Windows 11, it offers a fluid native visual experience and powerful Markdown editing capabilities.
 
@@ -14,10 +14,11 @@ APIDocGenerator is designed to simplify the workflow of writing and maintaining 
     *   **Integrated Mode**: Real-time rendered Markdown preview fixed within the main sidebar.
     *   **Floating Mode**: Pop out the preview into a dedicated, separate window for multi-monitor workflows.
 *   **Smart Prototype Parser**: Automatically extracts parameter names from C function signatures, saving time on manual entry.
-*   **Structured Editor**: Specialized UI for parameters, Structures, and Enums with smart auto-completion support.
+*   **Structured Editor**: Specialized UI for parameters, Structures, and Enums with smart auto-completion support. Includes a **Paste C Code** helper that automatically detects struct and enum names.
 *   **Robust Import & Export**:
     *   **Powerful Import Engine**: Parse existing Markdown API documents back into the structured editor. Now with **enhanced robustness** for handling empty parameter descriptions and complex formatting.
-    *   **High-Quality Export**: Export to static HTML pages featuring syntax highlighting, sidebar navigation, and search.
+    *   **High-Quality Export**: Export to static HTML pages featuring syntax highlighting, sidebar navigation, and search. Supports **simultaneous export** of both HTML and Markdown files.
+    *   **Advanced Filtering**: HTML exports now feature category and source filters in the sidebar for easier navigation of large documentation sets.
 *   **Dynamic Theming**: Multiple built-in professional themes (Nord, Cyber, Ocean, Dracula) with instant global color and font switching.
 
 ## 🚀 Usage
@@ -26,7 +27,7 @@ APIDocGenerator is designed to simplify the workflow of writing and maintaining 
 
 You can run the application directly using the pre-compiled executable without installing Python:
 
-1.  Download **`APIDocGenerator.exe`**.
+1.  Download **`APIDocGenerator_v1.2.exe`**.
 2.  Double-click to launch.
 
 ### For Developers (Running from Source)

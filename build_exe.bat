@@ -20,9 +20,9 @@ if not "%~1"=="" (
     )
 )
 
-:: 4. Extract version from main.py
+:: 4. Extract version from ui/windows/preview_window.py
 set "APP_VERSION="
-for /f "tokens=2 delims== " %%a in ('findstr /B /C:"VERSION =" main.py') do (
+for /f "tokens=2 delims== " %%a in ('findstr /B /C:"VERSION =" ui\windows\preview_window.py') do (
     set "VERSION_RAW=%%a"
     set "VERSION_RAW=!VERSION_RAW:"=!"
     set "APP_VERSION=_v!VERSION_RAW!"
