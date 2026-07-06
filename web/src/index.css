@@ -1,0 +1,30 @@
+@import "tailwindcss";
+
+/* 這裡可以放一些全域樣式，如毛玻璃背景與自定義滾動條 */
+body {
+  margin: 0;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  background-color: transparent; /* 配合 Windows Mica 效果 */
+  overflow: hidden; /* 防止視窗出現全域滾動條 */
+}
+
+/* 自定義滾動條樣式，使其更具 Windows 11 風格 */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(100, 100, 100, 0.2);
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 100, 100, 0.4);
+}

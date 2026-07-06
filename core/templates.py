@@ -181,6 +181,19 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         categoryFilter.addEventListener('change', applyFilters);
         sourceFilter.addEventListener('change', applyFilters);
 
+        // Prevent default hash navigation and use smooth scroll
+        // This avoids webview triggering reload on parent frame when hash changes inside iframe
+        document.querySelectorAll('#sidebar-links a').forEach(link => {{
+            link.addEventListener('click', (e) => {{
+                e.preventDefault();
+                const targetId = link.getAttribute('href').substring(1);
+                const targetSec = document.getElementById(targetId);
+                if (targetSec) {{
+                    targetSec.scrollIntoView({{ behavior: 'smooth', block: 'start' }});
+                }}
+            }});
+        }});
+
         // Copy Code Buttons
         document.querySelectorAll('.code-block').forEach(block => {{
             const btn = document.createElement('button');

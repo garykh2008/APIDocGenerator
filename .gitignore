@@ -142,3 +142,15 @@ Thumbs.db
 config.ini
 machines.json
 bak/
+
+# Node.js & Build Output
+node_modules/
+web/node_modules/
+web/dist/
+static/
+settings.ini
+*.html
+*.md
+!README.md
+!INSTRUCTION.md
+!SUMMARY.md
