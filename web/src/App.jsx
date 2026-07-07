@@ -156,6 +156,70 @@ function PreviewOnlyPage() {
   );
 }
 
+function TypeAutocompleteInput({ value, onChange, knownTypes, themeClass, placeholder }) {
+  const [isOpen, setIsOpen] = useState(false);
+  const [filterText, setFilterText] = useState(value || "");
+  const containerRef = useRef(null);
+
+  // 監聽外部 value 變更
+  useEffect(() => {
+    setFilterText(value || "");
+  }, [value]);
+
+  // 點選外部關閉選單
+  useEffect(() => {
+    const handleClickOutside = (event) => {
+      if (containerRef.current && !containerRef.current.contains(event.target)) {
+        setIsOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, []);
+
+  const defaultTypes = ["int", "char", "void", "uint8_t", "uint16_t", "uint32_t", "float", "double", "char*"];
+  const allOptions = Array.from(new Set([...knownTypes, ...defaultTypes])).sort();
+  
+  const filteredOptions = allOptions.filter(opt => 
+    opt.toLowerCase().includes((filterText || "").toLowerCase())
+  );
+
+  const handleSelect = (opt) => {
+    onChange(opt);
+    setFilterText(opt);
+    setIsOpen(false);
+  };
+
+  return (
+    <div ref={containerRef} className="relative w-full">
+      <input 
+        type="text"
+        value={filterText}
+        onChange={(e) => {
+          setFilterText(e.target.value);
+          onChange(e.target.value);
+        }}
+        onFocus={() => setIsOpen(true)}
+        placeholder={placeholder}
+        className={`w-full px-2 py-0.5 rounded border outline-none font-mono text-xs ${themeClass}`}
+      />
+      {isOpen && filteredOptions.length > 0 && (
+        <div className="absolute left-0 right-0 mt-1 max-h-40 overflow-y-auto rounded-lg border border-slate-700 bg-[#2e3440] shadow-2xl z-50 py-1 select-none text-left">
+          {filteredOptions.map((opt, i) => (
+            <div 
+              key={i}
+              onMouseDown={() => handleSelect(opt)}
+              className="px-2 py-1 text-[11px] text-slate-200 hover:bg-[#88c0d0] hover:text-[#2e3440] cursor-pointer transition-all font-mono"
+            >
+              {opt}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function App() {
   const queryParams = new URLSearchParams(window.location.search);
   const isPreviewMode = queryParams.get("mode") === "preview";
@@ -912,12 +976,12 @@ function App() {
                               />
                             </td>
                             <td className="p-1">
-                              <input 
-                                type="text" 
+                              <TypeAutocompleteInput 
                                 value={m.type} 
-                                onChange={(e) => updateStructMember(sIdx, mIdx, "type", e.target.value)} 
-                                className={`w-full px-2 py-0.5 rounded border outline-none font-mono ${t.input}`}
-                                list="types-datalist"
+                                onChange={(val) => updateStructMember(sIdx, mIdx, "type", val)}
+                                knownTypes={knownTypes}
+                                themeClass={t.input}
+                                placeholder="Type"
                               />
                             </td>
                             <td className="p-1">
@@ -1087,15 +1151,6 @@ function App() {
                   {knownTypes.length === 0 && <span className="text-xs opacity-40">No custom types defined yet.</span>}
                 </div>
 
-                <datalist id="types-datalist">
-                  {knownTypes.map((t, i) => <option key={i} value={t} />)}
-                  <option value="int" />
-                  <option value="char" />
-                  <option value="void" />
-                  <option value="uint8_t" />
-                  <option value="uint16_t" />
-                  <option value="uint32_t" />
-                </datalist>
               </div>
 
             </div>
