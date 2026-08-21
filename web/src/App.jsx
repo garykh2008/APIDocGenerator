@@ -320,6 +320,13 @@ function App() {
   const [newTypeName, setNewTypeName] = useState("");
   const [showHelpModal, setShowHelpModal] = useState(false);
 
+  // 未儲存變更指示
+  const [isDirty, setIsDirty] = useState(false);
+
+  // Paste C Code 對話框
+  const [pasteModal, setPasteModal] = useState({ open: false, kind: null, index: null });
+  const [pasteCode, setPasteCode] = useState("");
+
   // 授權狀態：authRequired 為 null 代表尚未確認
   const [authRequired, setAuthRequired] = useState(null);
   const [authed, setAuthed] = useState(false);
@@ -334,6 +341,8 @@ function App() {
   const broadcastChannelRef = useRef(null);
   const protoRef = useRef(null);
   const fileInputRef = useRef(null);
+  const savedSnapshotRef = useRef(null); // 上次「儲存/開啟/匯入」時的內容快照，用於判斷 isDirty
+  const didInitRef = useRef(false);
 
   const t = THEMES[currentTheme];
 
@@ -378,9 +387,10 @@ function App() {
     return () => clearTimeout(timer);
   }, [apis, activeTab]);
 
-  // 1. 登入後載入後端 config 與已知類型
+  // 1. 登入後載入後端 config、已知類型，並還原自動儲存的草稿（僅執行一次）
   useEffect(() => {
-    if (!authed) return;
+    if (!authed || didInitRef.current) return;
+    didInitRef.current = true;
 
     apiFetch(`/api/config`)
       .then(r => r.json())
@@ -394,9 +404,34 @@ function App() {
       })
       .catch(err => showStatus("Error connecting to backend: " + err.message));
 
-    // 自動新增第一個 API 分頁 (僅在尚無內容時)
-    setApis(prev => (prev.length === 0 ? [createEmptyApi("API_1")] : prev));
+    // 還原上次未儲存的草稿；若無則建立空白 API 分頁
+    let initTitle = "API Definition";
+    let initApis = [createEmptyApi("API_1")];
+    try {
+      const draft = JSON.parse(localStorage.getItem("apidoc_draft") || "null");
+      if (draft && Array.isArray(draft.apis) && draft.apis.length) {
+        initTitle = draft.docTitle || initTitle;
+        initApis = draft.apis;
+        showStatus("Restored unsaved draft");
+      }
+    } catch { /* 忽略損壞的草稿 */ }
+
+    setDocTitle(initTitle);
+    setApis(initApis);
+    // 以初始內容作為基準快照，避免剛開啟就被標記為未儲存
+    savedSnapshotRef.current = JSON.stringify({ docTitle: initTitle, apis: initApis });
   }, [authed]);
+
+  // 1b. 追蹤未儲存變更並自動儲存草稿到 localStorage
+  useEffect(() => {
+    if (!authed || apis.length === 0) return;
+    const snapshot = JSON.stringify({ docTitle, apis });
+    setIsDirty(snapshot !== savedSnapshotRef.current);
+    const id = setTimeout(() => {
+      try { localStorage.setItem("apidoc_draft", snapshot); } catch { /* 容量已滿等，略過 */ }
+    }, 800);
+    return () => clearTimeout(id);
+  }, [apis, docTitle, authed]);
 
   // 2. 當 apis 或 docTitle 變動時，呼叫後端更新 Markdown 預覽
   useEffect(() => {
@@ -424,6 +459,12 @@ function App() {
   const showStatus = (msg) => {
     setStatusMessage(msg);
     setTimeout(() => setStatusMessage("Ready"), 5000);
+  };
+
+  // 標記目前內容為「已儲存」狀態（儲存/開啟/匯入後呼叫）
+  const markSaved = (title, apisData) => {
+    savedSnapshotRef.current = JSON.stringify({ docTitle: title, apis: apisData });
+    setIsDirty(false);
   };
 
   const createEmptyApi = (name) => ({
@@ -622,29 +663,22 @@ function App() {
       .catch(err => showStatus("Failed to parse prototype: " + err.message));
   };
 
-  const handlePasteStruct = (sIndex) => {
-    const code = prompt("Please paste C Struct code here:");
-    if (!code) return;
-    apiFetch(`${API_BASE}/api/parser/struct`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code })
-    })
-      .then(r => r.json())
-      .then(data => {
-        const updated = [...apis];
-        if (data.name) updated[activeTab].structs[sIndex].name = data.name;
-        if (data.members) updated[activeTab].structs[sIndex].members = data.members;
-        setApis(updated);
-        showStatus("Successfully parsed C Struct!");
-      })
-      .catch(err => showStatus("Failed to parse C Struct: " + err.message));
+  const openPasteModal = (kind, index) => {
+    setPasteCode("");
+    setPasteModal({ open: true, kind, index });
   };
 
-  const handlePasteEnum = (eIndex) => {
-    const code = prompt("Please paste C Enum code here:");
-    if (!code) return;
-    apiFetch(`${API_BASE}/api/parser/enum`, {
+  const closePasteModal = () => setPasteModal({ open: false, kind: null, index: null });
+
+  const submitPaste = () => {
+    const code = pasteCode.trim();
+    if (!code) {
+      showStatus("Paste field is empty!");
+      return;
+    }
+    const { kind, index } = pasteModal;
+    const url = kind === "struct" ? `/api/parser/struct` : `/api/parser/enum`;
+    apiFetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ code })
@@ -652,12 +686,16 @@ function App() {
       .then(r => r.json())
       .then(data => {
         const updated = [...apis];
-        if (data.name) updated[activeTab].enums[eIndex].name = data.name;
-        if (data.members) updated[activeTab].enums[eIndex].members = data.members;
+        const target = kind === "struct"
+          ? updated[activeTab].structs[index]
+          : updated[activeTab].enums[index];
+        if (data.name) target.name = data.name;
+        if (data.members) target.members = data.members;
         setApis(updated);
-        showStatus("Successfully parsed C Enum!");
+        showStatus(`Successfully parsed C ${kind === "struct" ? "Struct" : "Enum"}!`);
+        closePasteModal();
       })
-      .catch(err => showStatus("Failed to parse C Enum: " + err.message));
+      .catch(err => showStatus("Failed to parse C code: " + err.message));
   };
 
   // --- 匯出與匯入功能 ---
@@ -681,11 +719,12 @@ function App() {
       })
         .then(r => r.json())
         .then(data => {
-          if (data.doc_title) setDocTitle(data.doc_title);
-          if (data.apis) {
-            setApis(data.apis.length ? data.apis : [createEmptyApi("API_1")]);
-            setActiveTab(0);
-          }
+          const newTitle = data.doc_title || docTitle;
+          const newApis = data.apis && data.apis.length ? data.apis : [createEmptyApi("API_1")];
+          setDocTitle(newTitle);
+          setApis(newApis);
+          setActiveTab(0);
+          markSaved(newTitle, newApis);
           showStatus("Imported markdown successfully from: " + file.name);
         })
         .catch(err => showStatus("Import failed: " + err.message));
@@ -738,7 +777,10 @@ function App() {
       body: JSON.stringify({ name, doc_title: docTitle, apis })
     })
       .then(r => r.json())
-      .then(() => showStatus(`Saved project "${name}" to server`))
+      .then(() => {
+        markSaved(docTitle, apis);
+        showStatus(`Saved project "${name}" to server`);
+      })
       .catch(err => showStatus("Save failed: " + err.message));
   };
 
@@ -751,10 +793,13 @@ function App() {
     apiFetch(`/api/projects/${pid}`)
       .then(r => r.json())
       .then(data => {
-        setDocTitle(data.doc_title || "API Definition");
-        setApis(data.apis && data.apis.length ? data.apis : [createEmptyApi("API_1")]);
+        const newTitle = data.doc_title || "API Definition";
+        const newApis = data.apis && data.apis.length ? data.apis : [createEmptyApi("API_1")];
+        setDocTitle(newTitle);
+        setApis(newApis);
         setActiveTab(0);
         setShowProjectModal(false);
+        markSaved(newTitle, newApis);
         showStatus(`Opened project "${data.name}"`);
       })
       .catch(err => showStatus("Load failed: " + err.message));
@@ -925,6 +970,12 @@ function App() {
           </div>
           
           <div className="flex items-center gap-2">
+            {isDirty && (
+              <div className="text-xs px-3 py-1.5 rounded-full flex items-center gap-1.5 border border-amber-500/40 bg-amber-500/10 text-amber-300" title="You have unsaved changes (auto-saved locally)">
+                <span className="w-2 h-2 rounded-full bg-amber-400"></span>
+                Unsaved
+              </div>
+            )}
             <div className="text-xs opacity-60 bg-black bg-opacity-20 px-3 py-1.5 rounded-full flex items-center gap-1.5 border border-slate-700">
               <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
               {statusMessage}
@@ -1133,7 +1184,7 @@ function App() {
                       
                       <div className="flex items-center gap-2">
                         <button 
-                          onClick={() => handlePasteStruct(sIdx)}
+                          onClick={() => openPasteModal('struct', sIdx)}
                           className="px-2 py-1 text-xs bg-slate-700 hover:bg-slate-600 rounded text-cyan-400 border border-slate-600"
                         >
                           Paste C Code
@@ -1236,7 +1287,7 @@ function App() {
                       
                       <div className="flex items-center gap-2">
                         <button 
-                          onClick={() => handlePasteEnum(eIdx)}
+                          onClick={() => openPasteModal('enum', eIdx)}
                           className="px-2 py-1 text-xs bg-slate-700 hover:bg-slate-600 rounded text-cyan-400 border border-slate-600"
                         >
                           Paste C Code
@@ -1358,6 +1409,39 @@ function App() {
 
         </div>
       </div>
+
+      {pasteModal.open && (
+        <div className="fixed inset-0 bg-black bg-opacity-60 flex items-center justify-center z-50 backdrop-blur-sm">
+          <div className={`w-[560px] max-w-[90vw] rounded-2xl border ${t.border} ${t.card} p-6 shadow-2xl space-y-4 text-left`}>
+            <div className="flex items-center justify-between border-b border-slate-700 pb-3">
+              <h3 className="text-base font-bold text-cyan-400 flex items-center gap-2">
+                <Code className="w-5 h-5" /> Paste C {pasteModal.kind === "struct" ? "Struct" : "Enum"} Code
+              </h3>
+              <button onClick={closePasteModal} className="text-slate-400 hover:text-white text-sm font-bold cursor-pointer">✕</button>
+            </div>
+            <p className="text-xs opacity-60">
+              貼上完整的 C {pasteModal.kind === "struct" ? "struct" : "enum"} 定義，系統會自動解析名稱與成員。
+            </p>
+            <textarea
+              autoFocus
+              value={pasteCode}
+              onChange={(e) => setPasteCode(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) submitPaste(); }}
+              rows={10}
+              placeholder={pasteModal.kind === "struct"
+                ? "struct Config {\n    uint32_t id;\n    int flags;\n};"
+                : "enum State {\n    IDLE = 0,\n    RUNNING,\n};"}
+              className={`w-full px-3 py-2 rounded-lg text-xs border outline-none font-mono resize-y ${t.input}`}
+            />
+            <div className="flex justify-end gap-2 pt-1">
+              <button onClick={closePasteModal} className={`px-4 py-2 text-xs rounded-lg ${t.secondary}`}>Cancel</button>
+              <button onClick={submitPaste} className={`px-4 py-2 text-xs rounded-lg font-semibold ${t.accent}`}>
+                Parse (Ctrl+Enter)
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {showProjectModal && (
         <div className="fixed inset-0 bg-black bg-opacity-60 flex items-center justify-center z-50 backdrop-blur-sm">
