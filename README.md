@@ -1,6 +1,6 @@
-# APIDocGenerator v1.2
+# APIDocGenerator v2.0
 
-A modern, high-performance API documentation management and generation tool built with PySide6. Designed specifically for Windows 11, it offers a fluid native visual experience and powerful Markdown editing capabilities.
+A modern, high-performance API documentation management and generation tool built as a **FastAPI + React web app** (with an optional pywebview desktop shell). Run it locally or self-host it on a VPS and access it from any browser.
 
 ## 🌟 Introduction
 
@@ -8,7 +8,6 @@ APIDocGenerator is designed to simplify the workflow of writing and maintaining 
 
 ## ✨ Key Features
 
-*   **Modern Windows 11 Visuals**: Full support for Mica effects, native rounded corners, and Aero Snap layouts, blending perfectly with the system aesthetics.
 *   **Tabbed API Management**: A browser-like tab interface that allows editing multiple API entries simultaneously. **Support for drag-and-drop reordering** ensures your documentation structure is exactly how you want it.
 *   **Hybrid Preview System**: 
     *   **Integrated Mode**: Real-time rendered Markdown preview fixed within the main sidebar.
@@ -21,26 +20,56 @@ APIDocGenerator is designed to simplify the workflow of writing and maintaining 
     *   **Advanced Filtering**: HTML exports now feature category and source filters in the sidebar for easier navigation of large documentation sets.
 *   **Dynamic Theming**: Multiple built-in professional themes (Nord, Cyber, Ocean, Dracula) with instant global color and font switching.
 
-## 🚀 Usage
+## 🏗️ Architecture
 
-### For End Users
+The app is a **FastAPI backend + React (Vite) frontend**. It can run in two shells:
 
-You can run the application directly using the pre-compiled executable without installing Python:
+* **Web app** (recommended for local/VPS): FastAPI serves both the REST API and the built React SPA on a single port. Access it from any browser.
+* **Desktop app** (optional): the same backend wrapped in a `pywebview` native window via `python main.py`.
 
-1.  Download **`APIDocGenerator_v1.2.exe`**.
-2.  Double-click to launch.
+Pure logic (`backend/parser.py`, `backend/exporter.py`) has no native dependencies, so the web deployment runs headless on any server.
 
-### For Developers (Running from Source)
+## 🚀 Deployment (Web)
 
-Ensure you have Python 3.8+ installed, then install the dependencies:
+### Option A — Docker (recommended)
 
 ```bash
-pip install -r requirements.txt
+cp .env.example .env      # set APIDOC_PASSWORD (and optionally APIDOC_PORT)
+docker compose up -d --build
 ```
 
-Launch the application:
+Then open `http://<host>:8000`. Project data and settings persist in `./data` (mounted volume). Leaving `APIDOC_PASSWORD` empty disables the login gate (only advisable on a trusted/internal network).
+
+### Option B — Native Python + Node
+
+Requires Python 3.9+ and Node 18+.
+
+```powershell
+# One-shot: build the frontend and serve everything on :8000
+./run.ps1
+
+# Or development mode: backend (:8000) + Vite dev server (:5173) with hot reload
+./dev.ps1
+```
+
+Set a password before launching if the host is exposed:
+
+```powershell
+$env:APIDOC_PASSWORD = "your-secret"; ./run.ps1
+```
+
+### Configuration (environment variables)
+
+| Variable | Purpose | Default |
+|----------|---------|---------|
+| `APIDOC_PASSWORD` | Shared access password (empty = open) | *(empty)* |
+| `APIDOC_SECRET` | Token signing key | derived from password |
+| `APIDOC_DATA_DIR` | Where `projects.db` + `settings.ini` live | `./data` |
+
+### Desktop mode (optional)
 
 ```bash
+pip install -r requirements-desktop.txt
 python main.py
 ```
 
