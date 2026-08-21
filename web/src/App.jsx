@@ -66,7 +66,87 @@ const THEMES = {
   }
 };
 
-const API_BASE = "http://localhost:8000";
+// 同源部署：生產環境由 FastAPI 直接提供靜態檔；開發環境由 Vite proxy 轉發 /api 至 :8000
+const API_BASE = "";
+
+function getToken() {
+  return localStorage.getItem("apidoc_token") || "";
+}
+
+// 統一的 API 呼叫層：自動附帶授權 token，遇 401 廣播事件讓 App 退回登入畫面
+async function apiFetch(url, options = {}) {
+  const headers = { ...(options.headers || {}) };
+  const tok = getToken();
+  if (tok) headers["Authorization"] = "Bearer " + tok;
+  const res = await fetch(API_BASE + url, { ...options, headers });
+  if (res.status === 401) {
+    localStorage.removeItem("apidoc_token");
+    window.dispatchEvent(new Event("apidoc-unauthorized"));
+  }
+  return res;
+}
+
+function LoginScreen({ onSuccess }) {
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      const res = await fetch(API_BASE + "/api/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password }),
+      });
+      if (!res.ok) {
+        setError("密碼錯誤，請重試。");
+        setBusy(false);
+        return;
+      }
+      const data = await res.json();
+      localStorage.setItem("apidoc_token", data.token);
+      onSuccess();
+    } catch (err) {
+      setError("無法連線到伺服器：" + err.message);
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="flex h-screen w-screen items-center justify-center bg-[#2e3440] text-[#eceff4]">
+      <form onSubmit={submit} className="w-[360px] rounded-2xl border border-[#4c566a] bg-[#3b4252] p-8 shadow-2xl space-y-5">
+        <div className="flex items-center gap-3">
+          <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-cyan-400 to-blue-600 flex items-center justify-center">
+            <FileCode className="w-6 h-6 text-white" />
+          </div>
+          <div>
+            <h1 className="text-base font-bold">APIDocGenerator</h1>
+            <p className="text-xs opacity-60">請輸入存取密碼</p>
+          </div>
+        </div>
+        <input
+          type="password"
+          autoFocus
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          placeholder="Password"
+          className="w-full px-3 py-2 rounded-lg text-sm border outline-none bg-[#2e3440] border-[#4c566a] text-[#eceff4] focus:border-[#88c0d0]"
+        />
+        {error && <p className="text-xs text-red-400">{error}</p>}
+        <button
+          type="submit"
+          disabled={busy}
+          className="w-full px-4 py-2 rounded-lg text-sm font-semibold bg-[#88c0d0] text-[#2e3440] hover:bg-[#8fbcbb] disabled:opacity-50"
+        >
+          {busy ? "登入中…" : "登入"}
+        </button>
+      </form>
+    </div>
+  );
+}
 
 function PreviewOnlyPage() {
   const [data, setData] = useState({ markdown: "", html: "" });
@@ -240,11 +320,20 @@ function App() {
   const [newTypeName, setNewTypeName] = useState("");
   const [showHelpModal, setShowHelpModal] = useState(false);
 
+  // 授權狀態：authRequired 為 null 代表尚未確認
+  const [authRequired, setAuthRequired] = useState(null);
+  const [authed, setAuthed] = useState(false);
+
+  // 專案管理
+  const [projects, setProjects] = useState([]);
+  const [showProjectModal, setShowProjectModal] = useState(false);
+
   const dragItem = useRef();
   const dragOverItem = useRef();
   const floatingWindowRef = useRef(null);
   const broadcastChannelRef = useRef(null);
   const protoRef = useRef(null);
+  const fileInputRef = useRef(null);
 
   const t = THEMES[currentTheme];
 
@@ -253,6 +342,24 @@ function App() {
     return () => {
       if (broadcastChannelRef.current) broadcastChannelRef.current.close();
     };
+  }, []);
+
+  // 授權檢查：確認是否需要密碼，若已持有 token 則視為已登入（無效會在首個 401 被踢回）
+  useEffect(() => {
+    fetch(API_BASE + "/api/auth/status")
+      .then(r => r.json())
+      .then(data => {
+        setAuthRequired(data.required);
+        setAuthed(!data.required || !!getToken());
+      })
+      .catch(() => {
+        setAuthRequired(false);
+        setAuthed(true);
+      });
+
+    const onUnauthorized = () => setAuthed(false);
+    window.addEventListener("apidoc-unauthorized", onUnauthorized);
+    return () => window.removeEventListener("apidoc-unauthorized", onUnauthorized);
   }, []);
 
   // 監聽 apis 與 activeTab 變更以自動調整 Prototype Textarea 的高度
@@ -271,9 +378,11 @@ function App() {
     return () => clearTimeout(timer);
   }, [apis, activeTab]);
 
-  // 1. 初始化，載入後端 config 與已知類型
+  // 1. 登入後載入後端 config 與已知類型
   useEffect(() => {
-    fetch(`${API_BASE}/api/config`)
+    if (!authed) return;
+
+    apiFetch(`/api/config`)
       .then(r => r.json())
       .then(data => {
         if (data.theme && THEMES[data.theme]) {
@@ -285,16 +394,16 @@ function App() {
       })
       .catch(err => showStatus("Error connecting to backend: " + err.message));
 
-    // 自動新增第一個 API 分頁
-    setApis([createEmptyApi("API_1")]);
-  }, []);
+    // 自動新增第一個 API 分頁 (僅在尚無內容時)
+    setApis(prev => (prev.length === 0 ? [createEmptyApi("API_1")] : prev));
+  }, [authed]);
 
   // 2. 當 apis 或 docTitle 變動時，呼叫後端更新 Markdown 預覽
   useEffect(() => {
     if (apis.length === 0) return;
     
     // 即時發送請求生成 Markdown 與 HTML
-    fetch(`${API_BASE}/api/preview`, {
+    apiFetch(`${API_BASE}/api/preview`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ doc_title: docTitle, apis })
@@ -489,7 +598,7 @@ function App() {
       showStatus("Prototype field is empty!");
       return;
     }
-    fetch(`${API_BASE}/api/parser/prototype`, {
+    apiFetch(`${API_BASE}/api/parser/prototype`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ code })
@@ -516,7 +625,7 @@ function App() {
   const handlePasteStruct = (sIndex) => {
     const code = prompt("Please paste C Struct code here:");
     if (!code) return;
-    fetch(`${API_BASE}/api/parser/struct`, {
+    apiFetch(`${API_BASE}/api/parser/struct`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ code })
@@ -535,7 +644,7 @@ function App() {
   const handlePasteEnum = (eIndex) => {
     const code = prompt("Please paste C Enum code here:");
     if (!code) return;
-    fetch(`${API_BASE}/api/parser/enum`, {
+    apiFetch(`${API_BASE}/api/parser/enum`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ code })
@@ -553,44 +662,109 @@ function App() {
 
   // --- 匯出與匯入功能 ---
 
+  // 匯入：由瀏覽器選檔，讀取內容後送後端解析
   const handleImportFile = () => {
-    fetch(`${API_BASE}/api/import-file`, {
-      method: 'POST'
-    })
-      .then(r => r.json())
-      .then(data => {
-        if (data.status === "cancelled") {
-          showStatus("Import cancelled.");
-          return;
-        }
-        if (data.doc_title) setDocTitle(data.doc_title);
-        if (data.apis) {
-          setApis(data.apis);
-          setActiveTab(0);
-        }
-        showStatus("Imported markdown successfully from: " + data.path);
-      })
-      .catch(err => showStatus("Import failed: " + err.message));
+    if (fileInputRef.current) fileInputRef.current.click();
   };
 
+  const onImportFileChange = (e) => {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = ""; // 允許重複匯入同一檔案
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      apiFetch(`/api/import`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content: reader.result })
+      })
+        .then(r => r.json())
+        .then(data => {
+          if (data.doc_title) setDocTitle(data.doc_title);
+          if (data.apis) {
+            setApis(data.apis.length ? data.apis : [createEmptyApi("API_1")]);
+            setActiveTab(0);
+          }
+          showStatus("Imported markdown successfully from: " + file.name);
+        })
+        .catch(err => showStatus("Import failed: " + err.message));
+    };
+    reader.readAsText(file);
+  };
+
+  // 匯出：後端打包成 zip (html + md)，由瀏覽器下載
   const handleExportFile = () => {
-    fetch(`${API_BASE}/api/export`, {
+    apiFetch(`/api/export`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        doc_title: docTitle,
-        apis: apis
-      })
+      body: JSON.stringify({ doc_title: docTitle, apis })
     })
-      .then(r => r.json())
-      .then(data => {
-        if (data.status === "cancelled") {
-          showStatus("Export cancelled.");
-          return;
-        }
-        showStatus(data.message);
+      .then(async (res) => {
+        if (!res.ok) throw new Error("Server returned " + res.status);
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        const base = (docTitle || "api_documentation").replace(/[^\w\-]+/g, "_").replace(/^_+|_+$/g, "") || "api_documentation";
+        a.href = url;
+        a.download = base + ".zip";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        showStatus("Exported " + base + ".zip (HTML + Markdown)");
       })
       .catch(err => showStatus("Export failed: " + err.message));
+  };
+
+  // --- 專案儲存 (伺服器端) ---
+
+  const refreshProjects = () => {
+    apiFetch(`/api/projects`)
+      .then(r => r.json())
+      .then(data => setProjects(Array.isArray(data) ? data : []))
+      .catch(err => showStatus("Failed to load projects: " + err.message));
+  };
+
+  const handleSaveProject = () => {
+    const name = (docTitle || "").trim();
+    if (!name) {
+      showStatus("Please set a Document title before saving.");
+      return;
+    }
+    apiFetch(`/api/projects`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, doc_title: docTitle, apis })
+    })
+      .then(r => r.json())
+      .then(() => showStatus(`Saved project "${name}" to server`))
+      .catch(err => showStatus("Save failed: " + err.message));
+  };
+
+  const handleOpenProjectModal = () => {
+    refreshProjects();
+    setShowProjectModal(true);
+  };
+
+  const handleLoadProject = (pid) => {
+    apiFetch(`/api/projects/${pid}`)
+      .then(r => r.json())
+      .then(data => {
+        setDocTitle(data.doc_title || "API Definition");
+        setApis(data.apis && data.apis.length ? data.apis : [createEmptyApi("API_1")]);
+        setActiveTab(0);
+        setShowProjectModal(false);
+        showStatus(`Opened project "${data.name}"`);
+      })
+      .catch(err => showStatus("Load failed: " + err.message));
+  };
+
+  const handleDeleteProject = (pid, e) => {
+    e.stopPropagation();
+    apiFetch(`/api/projects/${pid}`, { method: 'DELETE' })
+      .then(() => refreshProjects())
+      .catch(err => showStatus("Delete failed: " + err.message));
   };
 
   const handleCopyMarkdown = () => {
@@ -610,7 +784,7 @@ function App() {
     setCurrentTheme(nextTheme);
     
     // 同步到設定
-    fetch(`${API_BASE}/api/config/theme`, {
+    apiFetch(`${API_BASE}/api/config/theme`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ theme: nextTheme })
@@ -622,21 +796,20 @@ function App() {
   // --- 浮動視窗 (Floating Preview Window) ---
 
   const detachPreview = () => {
-    fetch(`${API_BASE}/api/preview/detach`, { method: 'POST' })
-      .then(r => r.json())
-      .then(data => {
-        if (data.status === "success") {
-          // 主動廣播一次當前的資料，讓新開啟的視窗能同步
-          setTimeout(() => {
-            if (broadcastChannelRef.current) {
-              broadcastChannelRef.current.postMessage({ markdown, html: previewHtml });
-            }
-          }, 800);
-          
-          showStatus("Opened preview window");
-        }
-      })
-      .catch(err => showStatus("Failed to open preview window: " + err.message));
+    // 以瀏覽器新分頁開啟預覽頁；資料透過 BroadcastChannel 同步
+    const url = `${window.location.pathname}?mode=preview`;
+    const win = window.open(url, "apidoc_preview", "width=900,height=700");
+    if (!win) {
+      showStatus("Popup blocked — please allow popups for this site.");
+      return;
+    }
+    // 新分頁載入完成需要一點時間才能接收廣播，延遲再送一次當前資料
+    setTimeout(() => {
+      if (broadcastChannelRef.current) {
+        broadcastChannelRef.current.postMessage({ markdown, html: previewHtml });
+      }
+    }, 800);
+    showStatus("Opened preview window");
   };
 
   // --- 已知型態管理 ---
@@ -648,7 +821,7 @@ function App() {
       setNewTypeName("");
       
       // 同步到後端
-      fetch(`${API_BASE}/api/known_types`, {
+      apiFetch(`${API_BASE}/api/known_types`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(updated)
@@ -662,29 +835,54 @@ function App() {
     const updated = knownTypes.filter(t => t !== type);
     setKnownTypes(updated);
     
-    fetch(`${API_BASE}/api/known_types`, {
+    apiFetch(`${API_BASE}/api/known_types`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(updated)
     }).catch(e => console.error(e));
   };
 
+  // 授權尚未確認前顯示 loading，需要密碼但未登入時顯示登入畫面
+  if (authRequired === null) {
+    return <div className="flex h-screen w-screen items-center justify-center bg-[#2e3440] text-[#88c0d0] text-sm">Loading…</div>;
+  }
+  if (authRequired && !authed) {
+    return <LoginScreen onSuccess={() => setAuthed(true)} />;
+  }
+
   return (
     <div className={`flex h-screen w-screen overflow-hidden ${t.bg} ${t.text}`}>
-      
+
+      {/* 隱藏的檔案選取器，供匯入使用 */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".md,.markdown,text/markdown,text/plain"
+        onChange={onImportFileChange}
+        className="hidden"
+      />
+
       {/* 1. Navigation Rail (最左側動作列) */}
       <div className={`w-[70px] ${t.sidebar} flex flex-col items-center py-6 border-r ${t.border} justify-between z-10 shadow-2xl`}>
         <div className="flex flex-col items-center gap-6">
           <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-cyan-400 to-blue-600 flex items-center justify-center shadow-lg transform hover:scale-105 transition-all cursor-pointer">
             <FileCode className="w-6 h-6 text-white" />
           </div>
-          
+
           <button onClick={handleImportFile} title="Import Markdown" className={`p-3 rounded-xl transition-all hover:bg-opacity-20 hover:bg-slate-300`}>
             <FolderPlus className="w-5 h-5" />
           </button>
-          
-          <button onClick={handleExportFile} title="Export Documentation" className={`p-3 rounded-xl transition-all hover:bg-opacity-20 hover:bg-slate-300`}>
+
+          <button onClick={handleExportFile} title="Export Documentation (download zip)" className={`p-3 rounded-xl transition-all hover:bg-opacity-20 hover:bg-slate-300`}>
             <Download className="w-5 h-5" />
+          </button>
+
+          <button onClick={handleSaveProject} title="Save project to server" className={`p-3 rounded-xl transition-all hover:bg-opacity-20 hover:bg-slate-300`}>
+            <Save className="w-5 h-5" />
+          </button>
+
+          <button onClick={handleOpenProjectModal} title="Open saved project" className={`p-3 rounded-xl transition-all hover:bg-opacity-20 hover:bg-slate-300`}>
+            <FileCode className="w-5 h-5" />
           </button>
 
           <button onClick={handleCopyMarkdown} title="Copy Markdown" className={`p-3 rounded-xl transition-all hover:bg-opacity-20 hover:bg-slate-300`}>
@@ -1160,6 +1358,43 @@ function App() {
 
         </div>
       </div>
+
+      {showProjectModal && (
+        <div className="fixed inset-0 bg-black bg-opacity-60 flex items-center justify-center z-50 backdrop-blur-sm">
+          <div className={`w-[480px] max-h-[70vh] overflow-y-auto rounded-2xl border ${t.border} ${t.card} p-6 shadow-2xl space-y-4 text-left`}>
+            <div className="flex items-center justify-between border-b border-slate-700 pb-3">
+              <h3 className="text-base font-bold text-cyan-400 flex items-center gap-2">
+                <FileCode className="w-5 h-5" /> Saved Projects
+              </h3>
+              <button onClick={() => setShowProjectModal(false)} className="text-slate-400 hover:text-white text-sm font-bold cursor-pointer">✕</button>
+            </div>
+            <div className="space-y-2">
+              {projects.length === 0 && (
+                <div className="text-center py-6 text-xs opacity-50">No saved projects yet. Use the Save button to store one.</div>
+              )}
+              {projects.map((p) => (
+                <div
+                  key={p.id}
+                  onClick={() => handleLoadProject(p.id)}
+                  className={`flex items-center justify-between px-3 py-2 rounded-lg border ${t.border} bg-black bg-opacity-20 hover:bg-opacity-40 cursor-pointer transition-all`}
+                >
+                  <div className="min-w-0">
+                    <div className="text-sm font-semibold truncate">{p.name}</div>
+                    <div className="text-[10px] opacity-50 truncate">{p.doc_title} · {p.updated_at}</div>
+                  </div>
+                  <button
+                    onClick={(e) => handleDeleteProject(p.id, e)}
+                    className="text-red-400 hover:text-red-300 p-1 shrink-0"
+                    title="Delete project"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
 
       {showHelpModal && (
         <div className="fixed inset-0 bg-black bg-opacity-60 flex items-center justify-center z-50 animate-fadeIn backdrop-blur-sm">

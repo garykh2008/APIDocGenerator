@@ -149,8 +149,10 @@ web/node_modules/
 web/dist/
 static/
 settings.ini
+
+# Runtime data (SQLite projects + settings), Docker volume mount target
+/data/
 *.html
 *.md
 !README.md
-!INSTRUCTION.md
-!SUMMARY.md
+!web/index.html
