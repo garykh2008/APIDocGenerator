@@ -236,7 +236,7 @@ function PreviewOnlyPage() {
   );
 }
 
-function TypeAutocompleteInput({ value, onChange, knownTypes, themeClass, placeholder }) {
+function TypeAutocompleteInput({ value, onChange, knownTypes, themeClass, placeholder, theme }) {
   const [isOpen, setIsOpen] = useState(false);
   const [filterText, setFilterText] = useState(value || "");
   const containerRef = useRef(null);
@@ -284,12 +284,12 @@ function TypeAutocompleteInput({ value, onChange, knownTypes, themeClass, placeh
         className={`w-full px-2 py-0.5 rounded border outline-none font-mono text-xs ${themeClass}`}
       />
       {isOpen && filteredOptions.length > 0 && (
-        <div className="absolute left-0 right-0 mt-1 max-h-40 overflow-y-auto rounded-lg border border-slate-700 bg-[#2e3440] shadow-2xl z-50 py-1 select-none text-left">
+        <div className={`absolute left-0 right-0 mt-1 max-h-40 overflow-y-auto rounded-lg border shadow-2xl z-50 py-1 select-none text-left ${theme?.border || "border-slate-700"} ${theme?.sidebar || "bg-[#2e3440]"}`}>
           {filteredOptions.map((opt, i) => (
-            <div 
+            <div
               key={i}
               onMouseDown={() => handleSelect(opt)}
-              className="px-2 py-1 text-[11px] text-slate-200 hover:bg-[#88c0d0] hover:text-[#2e3440] cursor-pointer transition-all font-mono"
+              className="px-2 py-1 text-[11px] hover:bg-white/10 cursor-pointer transition-all font-mono"
             >
               {opt}
             </div>
@@ -316,6 +316,7 @@ function App() {
   const [previewHtml, setPreviewHtml] = useState(""); // 儲存包含側邊欄的完整 HTML 格式以供分離視窗使用
   const [currentTheme, setCurrentTheme] = useState("nord");
   const [statusMessage, setStatusMessage] = useState("Ready");
+  const [statusType, setStatusType] = useState("info"); // "info" | "error"
   const [knownTypes, setKnownTypes] = useState([]);
   const [newTypeName, setNewTypeName] = useState("");
   const [showHelpModal, setShowHelpModal] = useState(false);
@@ -341,6 +342,7 @@ function App() {
   const broadcastChannelRef = useRef(null);
   const protoRef = useRef(null);
   const fileInputRef = useRef(null);
+  const statusTimerRef = useRef(null);
   const savedSnapshotRef = useRef(null); // 上次「儲存/開啟/匯入」時的內容快照，用於判斷 isDirty
   const didInitRef = useRef(false);
 
@@ -456,9 +458,19 @@ function App() {
       .catch(err => console.error("Preview error:", err));
   }, [apis, docTitle]);
 
-  const showStatus = (msg) => {
+  const showStatus = (msg, type) => {
+    // 未指定類型時，依訊息內容自動判斷是否為錯誤
+    const kind = type || (/fail|error|cannot|invalid|blocked|empty/i.test(msg) ? "error" : "info");
     setStatusMessage(msg);
-    setTimeout(() => setStatusMessage("Ready"), 5000);
+    setStatusType(kind);
+    if (statusTimerRef.current) clearTimeout(statusTimerRef.current);
+    // 錯誤訊息保留不自動消失，資訊訊息 5 秒後回復 Ready
+    if (kind !== "error") {
+      statusTimerRef.current = setTimeout(() => {
+        setStatusMessage("Ready");
+        setStatusType("info");
+      }, 5000);
+    }
   };
 
   // 標記目前內容為「已儲存」狀態（儲存/開啟/匯入後呼叫）
@@ -490,9 +502,11 @@ function App() {
   const removeApi = (index, e) => {
     e.stopPropagation();
     if (apis.length <= 1) {
-      showStatus("Cannot remove the last API entry!");
+      showStatus("Cannot remove the last API entry!", "error");
       return;
     }
+    const apiName = apis[index]?.name || `API ${index + 1}`;
+    if (!window.confirm(`Remove API "${apiName}"? This cannot be undone.`)) return;
     const newApis = apis.filter((_, i) => i !== index);
     setApis(newApis);
     setActiveTab(prev => (prev >= newApis.length ? newApis.length - 1 : prev));
@@ -673,7 +687,7 @@ function App() {
   const submitPaste = () => {
     const code = pasteCode.trim();
     if (!code) {
-      showStatus("Paste field is empty!");
+      showStatus("Paste field is empty!", "error");
       return;
     }
     const { kind, index } = pasteModal;
@@ -695,7 +709,7 @@ function App() {
         showStatus(`Successfully parsed C ${kind === "struct" ? "Struct" : "Enum"}!`);
         closePasteModal();
       })
-      .catch(err => showStatus("Failed to parse C code: " + err.message));
+      .catch(err => showStatus("Failed to parse C code: " + err.message, "error"));
   };
 
   // --- 匯出與匯入功能 ---
@@ -768,7 +782,7 @@ function App() {
   const handleSaveProject = () => {
     const name = (docTitle || "").trim();
     if (!name) {
-      showStatus("Please set a Document title before saving.");
+      showStatus("Please set a Document title before saving.", "error");
       return;
     }
     apiFetch(`/api/projects`, {
@@ -805,11 +819,15 @@ function App() {
       .catch(err => showStatus("Load failed: " + err.message));
   };
 
-  const handleDeleteProject = (pid, e) => {
+  const handleDeleteProject = (pid, name, e) => {
     e.stopPropagation();
+    if (!window.confirm(`Delete project "${name}" from the server? This cannot be undone.`)) return;
     apiFetch(`/api/projects/${pid}`, { method: 'DELETE' })
-      .then(() => refreshProjects())
-      .catch(err => showStatus("Delete failed: " + err.message));
+      .then(() => {
+        refreshProjects();
+        showStatus(`Deleted project "${name}"`);
+      })
+      .catch(err => showStatus("Delete failed: " + err.message, "error"));
   };
 
   const handleCopyMarkdown = () => {
@@ -976,8 +994,12 @@ function App() {
                 Unsaved
               </div>
             )}
-            <div className="text-xs opacity-60 bg-black bg-opacity-20 px-3 py-1.5 rounded-full flex items-center gap-1.5 border border-slate-700">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+            <div className={`text-xs px-3 py-1.5 rounded-full flex items-center gap-1.5 border ${
+              statusType === "error"
+                ? "border-red-500/40 bg-red-500/10 text-red-300"
+                : "border-slate-700 bg-black bg-opacity-20 opacity-70"
+            }`}>
+              <span className={`w-2 h-2 rounded-full ${statusType === "error" ? "bg-red-400" : "bg-emerald-400 animate-pulse"}`}></span>
               {statusMessage}
             </div>
           </div>
@@ -1185,13 +1207,13 @@ function App() {
                       <div className="flex items-center gap-2">
                         <button 
                           onClick={() => openPasteModal('struct', sIdx)}
-                          className="px-2 py-1 text-xs bg-slate-700 hover:bg-slate-600 rounded text-cyan-400 border border-slate-600"
+                          className={`px-2 py-1 text-xs rounded border ${t.border} ${t.secondary}`}
                         >
                           Paste C Code
                         </button>
                         <button 
                           onClick={() => addStructMemberRow(sIdx)}
-                          className="px-2 py-1 text-xs bg-cyan-500 hover:bg-cyan-400 text-slate-900 rounded"
+                          className={`px-2 py-1 text-xs rounded ${t.accent}`}
                         >
                           Add Member
                         </button>
@@ -1225,12 +1247,13 @@ function App() {
                               />
                             </td>
                             <td className="p-1">
-                              <TypeAutocompleteInput 
-                                value={m.type} 
+                              <TypeAutocompleteInput
+                                value={m.type}
                                 onChange={(val) => updateStructMember(sIdx, mIdx, "type", val)}
                                 knownTypes={knownTypes}
                                 themeClass={t.input}
                                 placeholder="Type"
+                                theme={t}
                               />
                             </td>
                             <td className="p-1">
@@ -1288,13 +1311,13 @@ function App() {
                       <div className="flex items-center gap-2">
                         <button 
                           onClick={() => openPasteModal('enum', eIdx)}
-                          className="px-2 py-1 text-xs bg-slate-700 hover:bg-slate-600 rounded text-cyan-400 border border-slate-600"
+                          className={`px-2 py-1 text-xs rounded border ${t.border} ${t.secondary}`}
                         >
                           Paste C Code
                         </button>
                         <button 
                           onClick={() => addEnumMemberRow(eIdx)}
-                          className="px-2 py-1 text-xs bg-cyan-500 hover:bg-cyan-400 text-slate-900 rounded"
+                          className={`px-2 py-1 text-xs rounded ${t.accent}`}
                         >
                           Add Member
                         </button>
@@ -1376,7 +1399,7 @@ function App() {
                   />
                   <button 
                     onClick={handleAddKnownType}
-                    className="px-3 py-1.5 bg-slate-700 hover:bg-slate-600 rounded-lg text-xs font-semibold"
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${t.secondary}`}
                   >
                     Add Type
                   </button>
@@ -1467,7 +1490,7 @@ function App() {
                     <div className="text-[10px] opacity-50 truncate">{p.doc_title} · {p.updated_at}</div>
                   </div>
                   <button
-                    onClick={(e) => handleDeleteProject(p.id, e)}
+                    onClick={(e) => handleDeleteProject(p.id, p.name, e)}
                     className="text-red-400 hover:text-red-300 p-1 shrink-0"
                     title="Delete project"
                   >
