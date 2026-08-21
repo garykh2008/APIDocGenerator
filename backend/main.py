@@ -1,21 +1,24 @@
+import io
 import json
 import os
-import tkinter as tk
-from tkinter import filedialog
-import webview
-from fastapi import FastAPI, HTTPException
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+import re
+import zipfile
 from typing import List, Optional
 
+from fastapi import Depends, FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from backend import auth, storage
 from backend.parser import parse_prototype, parse_struct, parse_enum, parse_markdown
-from backend.exporter import generate_markdown, export_files
+from backend.exporter import generate_markdown, generate_html
 from core.config_manager import config_manager
 
 app = FastAPI(title="APIDocGenerator Backend")
 
-# 允許跨域請求 (開發環境 React Vite)
+# 允許跨域請求 (開發環境 React Vite dev server)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -23,31 +26,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-# --- Helper Functions for native dialogs ---
-
-def select_save_path() -> str:
-    root = tk.Tk()
-    root.withdraw()
-    root.attributes("-topmost", True)
-    path = filedialog.asksaveasfilename(
-        title="Export Documentation",
-        filetypes=[("HTML Files", "*.html"), ("All Files", "*.*")],
-        defaultextension=".html"
-    )
-    root.destroy()
-    return path
-
-def select_open_path() -> str:
-    root = tk.Tk()
-    root.withdraw()
-    root.attributes("-topmost", True)
-    path = filedialog.askopenfilename(
-        title="Import Markdown",
-        filetypes=[("Markdown Files", "*.md"), ("All Files", "*.*")]
-    )
-    root.destroy()
-    return path
 
 # --- Pydantic Models ---
 
@@ -93,47 +71,63 @@ class PreviewRequest(BaseModel):
     apis: List[ApiItem]
 
 class ExportRequest(BaseModel):
-    path: Optional[str] = ""
     doc_title: str
     apis: List[ApiItem]
 
 class ImportRequest(BaseModel):
     content: str
 
-class ImportFileRequest(BaseModel):
-    path: Optional[str] = ""
-
 class ThemeRequest(BaseModel):
     theme: str
 
+class LoginRequest(BaseModel):
+    password: str
 
-# --- API Endpoints ---
+class ProjectSaveRequest(BaseModel):
+    name: str
+    doc_title: str
+    apis: List[ApiItem]
+
+
+def _safe_filename(title: str) -> str:
+    base = re.sub(r"[^\w\-]+", "_", (title or "api_documentation")).strip("_")
+    return base or "api_documentation"
+
+
+# --- Auth Endpoints (公開) ---
+
+@app.get("/api/auth/status")
+def auth_status():
+    """前端據此判斷是否顯示登入畫面。"""
+    return {"required": auth.auth_required()}
+
+@app.post("/api/login")
+def login(req: LoginRequest):
+    if not auth.check_password(req.password):
+        raise HTTPException(status_code=401, detail="Invalid password")
+    return {"status": "success", "token": auth.make_token()}
+
+
+# --- Config Endpoints ---
 
 @app.get("/api/config")
-def get_config():
+def get_config(_=Depends(auth.require_auth)):
     """取得全域配置與已知類型"""
     theme = config_manager.get_theme()
-    
-    # 讀取已知型態
     known_types_raw = config_manager.get("Data", "known_types", fallback="[]")
     try:
         known_types = json.loads(known_types_raw)
     except Exception:
         known_types = []
-        
-    return {
-        "theme": theme,
-        "known_types": known_types
-    }
+    return {"theme": theme, "known_types": known_types}
 
 @app.post("/api/config/theme")
-def set_theme(req: ThemeRequest):
-    """設定主題"""
+def set_theme(req: ThemeRequest, _=Depends(auth.require_auth)):
     config_manager.set_theme(req.theme)
     return {"status": "success", "theme": req.theme}
 
 @app.get("/api/known_types")
-def get_known_types():
+def get_known_types(_=Depends(auth.require_auth)):
     known_types_raw = config_manager.get("Data", "known_types", fallback="[]")
     try:
         return json.loads(known_types_raw)
@@ -141,131 +135,111 @@ def get_known_types():
         return []
 
 @app.post("/api/known_types")
-def save_known_types(types: List[str]):
+def save_known_types(types: List[str], _=Depends(auth.require_auth)):
     config_manager.set("Data", "known_types", json.dumps(types))
     return {"status": "success"}
 
+
+# --- Parser Endpoints ---
+
 @app.post("/api/parser/prototype")
-def api_parse_prototype(req: PrototypeRequest):
+def api_parse_prototype(req: PrototypeRequest, _=Depends(auth.require_auth)):
     """解析 C 函式原型，提取參數名稱"""
     try:
-        params = parse_prototype(req.code)
-        return {"params": params}
+        return {"params": parse_prototype(req.code)}
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
 
 @app.post("/api/parser/struct")
-def api_parse_struct(req: CodeRequest):
-    """解析 C Struct 代碼"""
+def api_parse_struct(req: CodeRequest, _=Depends(auth.require_auth)):
     try:
-        data = parse_struct(req.code)
-        return data
+        return parse_struct(req.code)
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
 
 @app.post("/api/parser/enum")
-def api_parse_enum(req: CodeRequest):
-    """解析 C Enum 代碼"""
+def api_parse_enum(req: CodeRequest, _=Depends(auth.require_auth)):
     try:
-        data = parse_enum(req.code)
-        return data
+        return parse_enum(req.code)
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
 
-from backend.exporter import generate_markdown, generate_html, export_files
+
+# --- Preview / Import / Export ---
 
 @app.post("/api/preview")
-def api_preview(req: PreviewRequest):
+def api_preview(req: PreviewRequest, _=Depends(auth.require_auth)):
     """即時預覽：生成並回傳 Markdown 與兩種規格的 HTML 網頁內容"""
     apis_dict = [api.model_dump() for api in req.apis]
-    md_content = generate_markdown(req.doc_title, apis_dict)
-    html_preview = generate_html(req.doc_title, apis_dict, is_preview=True)
-    html_full = generate_html(req.doc_title, apis_dict, is_preview=False)
     return {
-        "markdown": md_content,
-        "html_preview": html_preview,
-        "html_full": html_full
+        "markdown": generate_markdown(req.doc_title, apis_dict),
+        "html_preview": generate_html(req.doc_title, apis_dict, is_preview=True),
+        "html_full": generate_html(req.doc_title, apis_dict, is_preview=False),
     }
 
-preview_window = None
-
-@app.post("/api/preview/detach")
-def api_detach_preview():
-    """由後端 Python 彈出獨立的原生預覽視窗，解決 Webview2 about:blank 被系統阻擋的問題"""
-    global preview_window
-    
-    if preview_window:
-        try:
-            preview_window.focus()
-            return {"status": "success", "message": "Focused existing window"}
-        except Exception:
-            preview_window = None
-            
-    # 決定加載的網址
-    static_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static")
-    if os.path.exists(static_path):
-        url = "http://127.0.0.1:8000/?mode=preview"
-    else:
-        url = "http://localhost:5173/?mode=preview"
-        
-    preview_window = webview.create_window(
-        title="API Documentation Preview",
-        url=url,
-        width=800,
-        height=600,
-        background_color='#0d1117'
-    )
-    return {"status": "success", "message": "Created new preview window"}
-
 @app.post("/api/import")
-def api_import_markdown(req: ImportRequest):
+def api_import_markdown(req: ImportRequest, _=Depends(auth.require_auth)):
     """解析傳入的 Markdown 內容，還原為 API JSON 結構"""
     try:
-        data = parse_markdown(req.content)
-        return data
+        return parse_markdown(req.content)
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
 
-@app.post("/api/import-file")
-def api_import_markdown_file(req: Optional[ImportFileRequest] = None):
-    """讀取本地 Markdown 檔案並解析 (可選彈出選檔對話框)"""
-    try:
-        path = req.path if req else None
-        if not path:
-            path = select_open_path()
-            if not path:
-                return {"status": "cancelled", "message": "Import cancelled by user"}
-        if not os.path.exists(path):
-            raise HTTPException(status_code=404, detail=f"File not found: {path}")
-        with open(path, "r", encoding="utf-8") as f:
-            content = f.read()
-        data = parse_markdown(content)
-        data["status"] = "success"
-        data["path"] = path
-        return data
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
 @app.post("/api/export")
-def api_export(req: ExportRequest):
-    """執行匯出，寫入 HTML 與 Markdown 檔案 (可選彈出存檔對話框)"""
+def api_export(req: ExportRequest, _=Depends(auth.require_auth)):
+    """生成 HTML 與 Markdown，打包成 zip 供瀏覽器下載。"""
     try:
-        path = req.path
-        if not path:
-            path = select_save_path()
-            if not path:
-                return {"status": "cancelled", "message": "Export cancelled by user"}
         apis_dict = [api.model_dump() for api in req.apis]
-        export_files(path, req.doc_title, apis_dict)
-        return {"status": "success", "message": f"Successfully exported to {path}", "path": path}
+        html_content = generate_html(req.doc_title, apis_dict)
+        md_content = generate_markdown(req.doc_title, apis_dict)
+        base = _safe_filename(req.doc_title)
+
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr(f"{base}.html", html_content)
+            z.writestr(f"{base}.md", md_content)
+        buf.seek(0)
+
+        return StreamingResponse(
+            buf,
+            media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="{base}.zip"'},
+        )
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-# 掛載 React 靜態資源 (若 static 目錄存在)
+
+# --- Project Storage Endpoints ---
+
+@app.get("/api/projects")
+def list_projects(_=Depends(auth.require_auth)):
+    return storage.list_projects()
+
+@app.get("/api/projects/{pid}")
+def get_project(pid: int, _=Depends(auth.require_auth)):
+    project = storage.get_project(pid)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    return project
+
+@app.post("/api/projects")
+def save_project(req: ProjectSaveRequest, _=Depends(auth.require_auth)):
+    apis_dict = [api.model_dump() for api in req.apis]
+    pid = storage.save_project(req.name, req.doc_title, apis_dict)
+    return {"status": "success", "id": pid}
+
+@app.delete("/api/projects/{pid}")
+def delete_project(pid: int, _=Depends(auth.require_auth)):
+    storage.delete_project(pid)
+    return {"status": "success"}
+
+
+# --- 靜態資源掛載 (生產環境) ---
+# 掛載 React build 產物。此段必須放在所有 /api 路由之後，避免攔截 API 請求。
 static_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static")
 if os.path.exists(static_dir):
     app.mount("/", StaticFiles(directory=static_dir, html=True), name="static")
 else:
     @app.get("/")
     def read_root():
-        return {"message": "APIDocGenerator backend is running. Static files directory not found. Please build frontend first."}
+        return {"message": "APIDocGenerator backend is running. Build the frontend into ./static to serve the UI."}
