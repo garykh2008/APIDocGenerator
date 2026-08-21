@@ -1,5 +1,4 @@
 import os
-import shutil
 import subprocess
 import sys
 
@@ -14,23 +13,18 @@ def build():
         
     print("Building React frontend...")
     # 在 Windows 上執行 npm 命令必須設定 shell=True
+    # vite.config.js 已設定 outDir 為 ../static，因此建置產物會直接輸出到專案根目錄的 static/
     res = subprocess.run("npm run build", cwd=web_dir, shell=True)
     if res.returncode != 0:
         print("Error: React build failed!")
         sys.exit(1)
-        
-    # 2. 轉移編譯靜態資源到後端
-    dist_dir = os.path.join(web_dir, "dist")
-    static_dir = os.path.join(os.getcwd(), "static")
-    
-    if os.path.exists(static_dir):
-        print("Cleaning up old static directory...")
-        shutil.rmtree(static_dir)
-        
-    print("Copying frontend dist to static directory...")
-    shutil.copytree(dist_dir, static_dir)
 
-    # 3. 執行 PyInstaller 打包成單一 EXE
+    static_dir = os.path.join(os.getcwd(), "static")
+    if not os.path.exists(static_dir):
+        print("Error: 'static' directory not found after build!")
+        sys.exit(1)
+
+    # 執行 PyInstaller 打包成單一 EXE
     print("Running PyInstaller...")
     # --windowed 確保不會跳出 CMD 視窗
     # --add-data 的 Windows 語法為 "來源;目標"

@@ -1,0 +1,16 @@
+services:
+  apidocgen:
+    build: .
+    image: apidocgenerator:latest
+    container_name: apidocgenerator
+    ports:
+      - "${APIDOC_PORT:-8000}:8000"
+    volumes:
+      # 專案資料庫與設定持久化到主機的 ./data
+      - ./data:/data
+    environment:
+      # 存取密碼：務必在正式環境覆寫（見 .env.example）。留空則完全開放。
+      - APIDOC_PASSWORD=${APIDOC_PASSWORD:-}
+      # 選填：token 簽章密鑰，未設定則由密碼推導
+      - APIDOC_SECRET=${APIDOC_SECRET:-}
+    restart: unless-stopped

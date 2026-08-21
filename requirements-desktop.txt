@@ -1,0 +1,5 @@
+# 桌面模式 (python main.py) 額外需要的套件。
+# 一般 web / VPS 部署不需要安裝這些。
+-r requirements.txt
+pywebview>=4.0.0
+pyinstaller>=5.0.0

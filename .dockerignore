@@ -1,0 +1,16 @@
+.git
+.gitignore
+__pycache__
+*.pyc
+data
+static
+web/node_modules
+web/dist
+ui
+*.exe
+*.spec
+bak
+.venv
+venv
+INSTRUCTION.md
+SUMMARY.md
