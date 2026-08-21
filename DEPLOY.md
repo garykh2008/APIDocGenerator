@@ -3,7 +3,8 @@
 APIDocGenerator 是 **FastAPI + React** 的 web app,以 Docker 打包。單一容器同時提供 API 與前端網頁,適合部署在 VPS 或本機。
 
 - 容器內部固定監聽 **8000**。
-- 對外(主機)埠由環境變數 **`APIDOC_PORT`** 決定(預設 8000),可任意調整以避開衝突。
+- 主機埠由環境變數 **`APIDOC_PORT`** 決定(預設 8000),可任意調整以避開衝突。
+- `docker-compose.yml` 預設把埠綁在 **`127.0.0.1`**(僅本機),對外一律經反向代理走 HTTPS(見第 7 節)。正式站台網域為 **`docs.garyhsieh-proj.com`**。
 - 專案資料(SQLite + 設定)持久化在 **`./data`**(掛載為 volume),更新/重啟不會遺失。
 
 ---
@@ -40,7 +41,7 @@ docker compose logs -f            # 看到 "Uvicorn running" 即成功（Ctrl+C 
 curl -I http://127.0.0.1:8000     # 用你設定的埠自測
 ```
 
-瀏覽器開 `http://<VPS_IP>:<PORT>`,輸入密碼即可使用。
+由於埠綁在 `127.0.0.1`(僅本機),對外存取請透過反向代理:設定好 Caddy(第 7 節)後,瀏覽器開 **`https://docs.garyhsieh-proj.com`**,輸入密碼即可使用。
 
 ---
 
@@ -92,10 +93,9 @@ grep -q '^APIDOC_PORT=' .env \
   || echo 'APIDOC_PORT=8090' >> .env
 
 docker compose up -d
-docker compose ps                 # 確認 0.0.0.0:8090->8000/tcp
-sudo ufw allow 8090/tcp           # 有防火牆才需要
+docker compose ps                 # 確認 127.0.0.1:8090->8000/tcp
 ```
-存取改為 `http://<VPS_IP>:8090`。
+> 因綁在 loopback,換埠**不需**動防火牆;但要同步更新反向代理的目標埠(例如 Caddy 的 `reverse_proxy 127.0.0.1:8090`),否則代理會連不到。
 
 ### 4.3 或釋放原本的埠
 ```bash
@@ -108,11 +108,12 @@ docker compose up -d
 
 ## 5. 防火牆
 
-若 VPS 啟用了 ufw 或雲端安全群組,放行所選埠:
+由於應用埠綁在 `127.0.0.1`(不直接對外),**不需**放行應用埠。對外只需放行反向代理的 HTTP/HTTPS:
 ```bash
-sudo ufw allow 8090/tcp
+sudo ufw allow 80/tcp
+sudo ufw allow 443/tcp
 ```
-> 若之後改走反向代理 + HTTPS(見第 7 節),對外只需放行 80/443,並把應用埠收回 loopback。
+> 若你選擇不透過代理、直接對外存取(見第 7 節末),才需把 compose 埠改回 `0.0.0.0` 並放行 `APIDOC_PORT`。
 
 ---
 
@@ -134,21 +135,16 @@ tar xzf apidoc-data-backup.tar.gz            # 還原（於專案根目錄）
 
 ---
 
-## 7. HTTPS / 反向代理（正式環境建議）
+## 7. HTTPS / 反向代理
 
-存取密碼是以明文經 HTTP 傳輸。**對外網開放時,強烈建議置於反向代理後方走 HTTPS。**
+存取密碼以明文傳輸,故對外一律走 HTTPS。`docker-compose.yml` **已預設**把埠綁在 `127.0.0.1`(不直接對外),因此只需設定反向代理即可 —— 無須再改 compose。
 
-先讓應用只綁本機,避免直接對外暴露 —— 編輯 `docker-compose.yml` 的埠設定:
-```yaml
-    ports:
-      - "127.0.0.1:${APIDOC_PORT:-8000}:8000"
-```
-重新套用:`docker compose up -d`。
+> 代理的目標埠須與 `APIDOC_PORT` 一致(預設 8000);若改過埠,請同步更新下方的 `127.0.0.1:<PORT>`。
 
 ### 選項 A：Caddy(自動申請/續期 TLS 憑證,最省事)
 `/etc/caddy/Caddyfile`:
 ```
-docs.yourdomain.com {
+docs.garyhsieh-proj.com {
     reverse_proxy 127.0.0.1:8000
 }
 ```
@@ -160,7 +156,7 @@ sudo systemctl reload caddy
 ```nginx
 server {
     listen 80;
-    server_name docs.yourdomain.com;
+    server_name docs.garyhsieh-proj.com;
 
     location / {
         proxy_pass http://127.0.0.1:8000;
@@ -171,9 +167,21 @@ server {
     }
 }
 ```
-再用 `certbot --nginx -d docs.yourdomain.com` 申請憑證。
+再用 `certbot --nginx -d docs.garyhsieh-proj.com` 申請憑證。
 
-之後從 `https://docs.yourdomain.com` 存取,應用埠是否被佔用已無關緊要(只綁在 loopback)。
+設定完成後,從 `https://docs.garyhsieh-proj.com` 存取。
+
+### 不透過代理、直接對外(不建議用於正式站)
+把 compose 的埠改回對外綁定並放行防火牆:
+```yaml
+    ports:
+      - "${APIDOC_PORT:-8000}:8000"
+```
+```bash
+docker compose up -d
+sudo ufw allow ${APIDOC_PORT}/tcp
+```
+存取為 `http://<VPS_IP>:<PORT>`(明文,僅建議內網/測試)。
 
 ---
 
