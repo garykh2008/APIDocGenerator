@@ -155,4 +155,5 @@ settings.ini
 *.html
 *.md
 !README.md
+!DEPLOY.md
 !web/index.html
