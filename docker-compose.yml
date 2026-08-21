@@ -4,7 +4,7 @@ services:
     image: apidocgenerator:latest
     container_name: apidocgenerator
     ports:
-      - "${APIDOC_PORT:-8000}:8000"
+      - "127.0.0.1:${APIDOC_PORT:-8000}:8000"
     volumes:
       # 專案資料庫與設定持久化到主機的 ./data
       - ./data:/data
